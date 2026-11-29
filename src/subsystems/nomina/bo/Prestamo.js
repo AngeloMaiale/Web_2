@@ -1,9 +1,9 @@
 'use strict';
 const db = require('../../db/DBComponent');
 const auditLogger = require('../../../core/AuditLogger');
-const { NotFoundError, ForbiddenError, ValidationError, BusinessRuleError } = require('../../../core/Errors');
+const { assertFound, ForbiddenError, ValidationError, BusinessRuleError } = require('../../../core/Errors');
 const {
-  unwrapDto,
+  round2,
   todayIsoDate,
   isEmployeeRole,
   requireOwnEmployeeId,
@@ -23,11 +23,10 @@ const LOAN_STATUSES = ['ACTIVE', 'PAID_OFF', 'CANCELLED'];
 const CURRENCIES = ['USD', 'VES', 'EUR'];
 const PAY_FREQUENCIES = ['WEEKLY', 'BIWEEKLY', 'MONTHLY'];
 
-// Gestiona préstamos a empleados y su cronograma transaccional de cuotas
+// Gestiona préstamos a empleados y su cronograma transaccional de cuotas (tx 40-44)
 class Prestamo {
   // Lista préstamos (si el perfil activo es EMPLOYEE restringe a sus propios préstamos)
-  async listar(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async listar(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const companyId = optionalPositiveInt(data.companyId, 'companyId');
@@ -42,16 +41,11 @@ class Prestamo {
   }
 
   // Obtiene las cuotas de un préstamo validando propiedad si es EMPLOYEE
-  async obtenerCuotas(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async obtenerCuotas(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const loanId = requirePositiveInt(data.loanId ?? data.id, 'loanId');
-    const loanRows = await db.exe('getPrestamoById', [loanId]);
-    const loan = loanRows[0];
-    if (!loan) {
-      throw new NotFoundError(`Préstamo ${loanId} no encontrado`);
-    }
+    const loan = assertFound(await db.exe('getPrestamoById', [loanId]), `Préstamo ${loanId} no encontrado`);
 
     if (isEmployeeRole(context)) {
       const ownId = requireOwnEmployeeId(context);
@@ -64,17 +58,12 @@ class Prestamo {
     return { loan, installments };
   }
 
-  // Crea un préstamo y genera sus cuotas automáticamente dentro de una transacción
-  async crear(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  // Crea un préstamo y genera sus cuotas en lote dentro de una transacción
+  async crear(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
-    const empRows = await db.exe('getEmpleadoById', [employeeId]);
-    const emp = empRows[0];
-    if (!emp) {
-      throw new NotFoundError(`Empleado ${employeeId} no encontrado`);
-    }
+    const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
     if (emp.status === 'TERMINATED') {
       throw new BusinessRuleError('No se puede otorgar un préstamo a un empleado egresado');
     }
@@ -113,13 +102,10 @@ class Prestamo {
       ]);
       const loan = loanRows[0];
 
-      const installments = [];
-      for (const item of schedule) {
-        const instRows = await txDb.exe('crearCuotaPrestamo', [
-          loan.id, item.seq, item.dueDate, item.amount,
-        ]);
-        installments.push(instRows[0]);
-      }
+      const seqs = schedule.map((item) => item.seq);
+      const dueDates = schedule.map((item) => item.dueDate);
+      const amounts = schedule.map((item) => item.amount);
+      const installments = await txDb.exe('crearCuotasPrestamoLote', [loan.id, seqs, dueDates, amounts]);
 
       await auditLogger.log({
         tableName: 'loan',
@@ -134,16 +120,11 @@ class Prestamo {
   }
 
   // Cancela un préstamo activo y todas sus cuotas aún pendientes
-  async cancelar(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async cancelar(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const id = requirePositiveInt(data.id ?? data.loanId, 'id');
-    const prevRows = await db.exe('getPrestamoById', [id]);
-    const prev = prevRows[0];
-    if (!prev) {
-      throw new NotFoundError(`Préstamo ${id} no encontrado`);
-    }
+    const prev = assertFound(await db.exe('getPrestamoById', [id]), `Préstamo ${id} no encontrado`);
     if (prev.status !== 'ACTIVE') {
       throw new BusinessRuleError(`Solo se pueden cancelar préstamos activos (estado actual: ${prev.status})`);
     }
@@ -167,17 +148,12 @@ class Prestamo {
     });
   }
 
-  // Marca una cuota pendiente como SKIPPED para omitirla en el próximo cobro
-  async saltarCuota(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  // Marca una cuota pendiente como SKIPPED y la reprograma al final para asegurar el descuento completo
+  async saltarCuota(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const id = requirePositiveInt(data.installmentId ?? data.id, 'installmentId');
-    const prevRows = await db.exe('getCuotaPrestamoById', [id]);
-    const prev = prevRows[0];
-    if (!prev) {
-      throw new NotFoundError(`Cuota ${id} no encontrada`);
-    }
+    const prev = assertFound(await db.exe('getCuotaPrestamoById', [id]), `Cuota ${id} no encontrada`);
     if (prev.loanStatus !== 'ACTIVE') {
       throw new BusinessRuleError(`El préstamo ${prev.loanId} no está activo (estado: ${prev.loanStatus})`);
     }
@@ -185,19 +161,31 @@ class Prestamo {
       throw new BusinessRuleError(`Solo se pueden saltar cuotas pendientes (estado actual: ${prev.status})`);
     }
 
-    const rows = await db.exe('saltarCuotaPrestamo', [id]);
-    const updated = rows[0];
+    const termRows = await db.exe('getFrecuenciaActivaEmpleado', [prev.employeeId]);
+    const frequency = termRows[0]?.payFrequency || 'BIWEEKLY';
 
-    await auditLogger.log({
-      tableName: 'loan_installment',
-      rowId: id,
-      action: 'UPDATE',
-      oldData: { status: prev.status },
-      newData: { status: updated.status },
-      actor: context.username || 'system',
+    return db.withTransaction(async (txDb) => {
+      const skipped = (await txDb.exe('saltarCuotaPrestamo', [id]))[0];
+      const last = (await txDb.exe('getUltimaCuotaPrestamo', [prev.loanId]))[0];
+      const nextSeq = (last ? last.seq : prev.seq) + 1;
+      const baseDue = last ? last.dueDate : prev.dueDate;
+      const nextDueDate = nextScheduleDate(baseDue, frequency);
+
+      const rescheduled = (await txDb.exe('crearCuotaPrestamo', [
+        prev.loanId, nextSeq, nextDueDate, prev.amount,
+      ]))[0];
+
+      await auditLogger.log({
+        tableName: 'loan_installment',
+        rowId: id,
+        action: 'UPDATE',
+        oldData: { status: prev.status },
+        newData: { status: skipped.status, rescheduledInstallment: rescheduled },
+        actor: context.username || 'system',
+      }, txDb);
+
+      return { skipped, rescheduled };
     });
-
-    return updated;
   }
 }
 
@@ -211,40 +199,49 @@ function buildInstallmentSchedule({ principal, interestRate, installmentsN, firs
 
   const schedule = [];
   let accumulated = 0;
+  let currentDue = firstDeduction;
+
   for (let i = 1; i <= installmentsN; i++) {
+    if (i > 1) {
+      currentDue = nextScheduleDate(currentDue, frequency);
+    }
     const amount = i === installmentsN ? round2(totalPayable - accumulated) : baseAmount;
     accumulated = round2(accumulated + amount);
     schedule.push({
       seq: i,
-      dueDate: addScheduleStep(firstDeduction, i - 1, frequency),
+      dueDate: currentDue,
       amount,
     });
   }
   return schedule;
 }
 
-// Calcula la fecha de vencimiento sumando pasos según frecuencia de pago
-function addScheduleStep(startIso, stepIndex, frequency) {
-  if (stepIndex === 0) return startIso;
-  const [y, m, d] = startIso.split('-').map(Number);
+// Avanza exactamente un período desde una fecha de vencimiento sin deriva quincenal
+function nextScheduleDate(isoDate, frequency) {
+  const [y, m, d] = isoDate.split('-').map(Number);
 
   if (frequency === 'MONTHLY') {
-    const targetMonthIndex = (m - 1) + stepIndex;
-    const targetYear = y + Math.floor(targetMonthIndex / 12);
-    const targetMonth = (targetMonthIndex % 12) + 1;
+    const dt = new Date(Date.UTC(y, m, 1));
+    const targetYear = dt.getUTCFullYear();
+    const targetMonth = dt.getUTCMonth() + 1;
     const lastDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
-    const dt = new Date(Date.UTC(targetYear, targetMonth - 1, Math.min(d, lastDay)));
-    return dt.toISOString().slice(0, 10);
+    return new Date(Date.UTC(targetYear, targetMonth - 1, Math.min(d, lastDay))).toISOString().slice(0, 10);
   }
 
-  const daysPerStep = frequency === 'WEEKLY' ? 7 : 15;
-  const dt = new Date(Date.UTC(y, m - 1, d + stepIndex * daysPerStep));
-  return dt.toISOString().slice(0, 10);
-}
+  if (frequency === 'WEEKLY') {
+    return new Date(Date.UTC(y, m - 1, d + 7)).toISOString().slice(0, 10);
+  }
 
-// Redondea un número a 2 decimales
-function round2(n) {
-  return Math.round((n + Number.EPSILON) * 100) / 100;
+  // Para quincenal (BIWEEKLY), conserva cortes 15 y fin de mes (30 o último día de febrero)
+  const lastDayCurrent = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (d === 15) {
+    const endDay = Math.min(30, lastDayCurrent);
+    return new Date(Date.UTC(y, m - 1, endDay)).toISOString().slice(0, 10);
+  }
+  if (d >= 28 || d === lastDayCurrent) {
+    return new Date(Date.UTC(y, m, 15)).toISOString().slice(0, 10);
+  }
+  return new Date(Date.UTC(y, m - 1, d + 15)).toISOString().slice(0, 10);
 }
 
 module.exports = Prestamo;

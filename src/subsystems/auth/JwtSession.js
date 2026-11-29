@@ -7,7 +7,9 @@ const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '8h';
 
 const revokedTokens = new Map();
 
+// Elimina de memoria los jti revocados cuya expiración ya venció
 function cleanupRevoked() {
+  if (revokedTokens.size === 0) return;
   const now = Date.now();
   for (const [jti, expMs] of revokedTokens.entries()) {
     if (expMs <= now) {
@@ -16,6 +18,7 @@ function cleanupRevoked() {
   }
 }
 
+// Extrae el token Bearer de la cabecera Authorization
 function extractToken(req) {
   const header = req.headers?.authorization || req.headers?.Authorization;
   if (typeof header !== 'string') return null;
@@ -23,12 +26,21 @@ function extractToken(req) {
   return match ? match[1].trim() : null;
 }
 
-function buildPayload(userData, activeProfileCode = null) {
+// Construye los claims del JWT sincronizando el employeeId del perfil activo
+function buildPayload(userData, targetSelector = null) {
   const profiles = Array.isArray(userData.profiles) ? userData.profiles : [];
   let activeProfile = null;
-  if (activeProfileCode) {
-    activeProfile = profiles.find((p) => p.role === activeProfileCode) || null;
+
+  if (targetSelector && typeof targetSelector === 'object') {
+    if (targetSelector.profileId) {
+      activeProfile = profiles.find((p) => Number(p.profileId) === Number(targetSelector.profileId)) || null;
+    } else if (targetSelector.role) {
+      activeProfile = profiles.find((p) => p.role === targetSelector.role) || null;
+    }
+  } else if (typeof targetSelector === 'string' && targetSelector) {
+    activeProfile = profiles.find((p) => p.role === targetSelector) || null;
   }
+
   if (!activeProfile) {
     activeProfile = userData.activeProfile || profiles[0] || null;
   }
@@ -38,13 +50,14 @@ function buildPayload(userData, activeProfileCode = null) {
     username: userData.username,
     profiles,
     activeProfile,
-    employeeId: activeProfile?.employeeId ?? userData.employeeId ?? null,
+    employeeId: activeProfile ? (activeProfile.employeeId ?? null) : null,
     jti: crypto.randomUUID(),
   };
 }
 
-function createToken(userData, activeProfileCode = null) {
-  const payload = buildPayload(userData, activeProfileCode);
+// Firma un JWT HS256 y devuelve token junto con los datos de sesión
+function createToken(userData, targetSelector = null) {
+  const payload = buildPayload(userData, targetSelector);
   const token = jwt.sign(payload, JWT_SECRET, {
     algorithm: 'HS256',
     expiresIn: JWT_EXPIRES_IN,
@@ -61,6 +74,7 @@ function createToken(userData, activeProfileCode = null) {
   return { token, session, jti: payload.jti };
 }
 
+// Verifica firma, vigencia y lista de revocación de un token
 function verifyToken(token) {
   if (!token) return null;
   cleanupRevoked();
@@ -75,6 +89,7 @@ function verifyToken(token) {
   }
 }
 
+// Obtiene el objeto de sesión autenticado desde la petición HTTP
 function getSession(req) {
   const token = extractToken(req);
   const decoded = verifyToken(token);
@@ -91,35 +106,38 @@ function getSession(req) {
   };
 }
 
-function hasSession(req) {
-  return getSession(req) !== null;
-}
-
-function revoke(req) {
-  const token = extractToken(req);
-  const decoded = verifyToken(token);
-  if (!decoded || !decoded.jti) return false;
-  const expMs = decoded.exp ? decoded.exp * 1000 : Date.now() + 8 * 60 * 60 * 1000;
-  revokedTokens.set(decoded.jti, expMs);
+// Revoca el token actual agregando su jti a la lista negra en memoria
+function revoke(req, preDecodedSession = null) {
+  const session = preDecodedSession || getSession(req);
+  if (!session || !session.jti) return false;
+  const expMs = session.exp ? session.exp * 1000 : Date.now() + 8 * 60 * 60 * 1000;
+  revokedTokens.set(session.jti, expMs);
   return true;
 }
 
-function switchProfile(req, targetRoleCode) {
-  const current = getSession(req);
+// Cambia el perfil activo revocando el token anterior y emitiendo uno nuevo
+function switchProfile(req, selector, freshProfiles = null, preDecodedSession = null) {
+  const current = preDecodedSession || getSession(req);
   if (!current) return null;
-  const target = current.profiles.find((p) => p.role === targetRoleCode);
-  if (!target) return { error: 'El perfil solicitado no pertenece al usuario' };
 
-  revoke(req);
-  return createToken(current, targetRoleCode);
+  const profiles = Array.isArray(freshProfiles) ? freshProfiles : current.profiles;
+  const target = selector && typeof selector === 'object'
+    ? (selector.profileId
+      ? profiles.find((p) => Number(p.profileId) === Number(selector.profileId))
+      : profiles.find((p) => p.role === selector.role))
+    : profiles.find((p) => p.role === selector);
+
+  if (!target) {
+    return { error: 'El perfil solicitado no pertenece al usuario' };
+  }
+
+  revoke(req, current);
+  return createToken({ ...current, profiles, activeProfile: target }, target);
 }
 
 module.exports = {
   createToken,
-  extractToken,
-  verifyToken,
   getSession,
-  hasSession,
   revoke,
   switchProfile,
 };

@@ -114,11 +114,11 @@ SELECT e.id, v.pct, '2026-01-15', e.hire_date
   FROM (VALUES ('EMP-001', 0.03), ('EMP-002', 0.05)) AS v(emp_code, pct)
   JOIN employee e ON e.employee_code = v.emp_code;
 
--- Asignaciones recurrentes en USD (Cestaticket no salarial y Caja de Ahorro opcional)
+-- Asignaciones recurrentes en USD (Cestaticket $40/mes no salarial y Caja de Ahorro opcional)
 INSERT INTO employee_concept (
   employee_id, concept_id, mode, amount, percentage, currency, applies_to, effective_from, notes
 )
-SELECT e.id, c.id, 'FIXED_AMOUNT', 40.00, NULL, 'USD', ARRAY['BIWEEKLY','MONTHLY']::pay_frequency[], e.hire_date, 'Cestaticket mensual'
+SELECT e.id, c.id, 'FIXED_AMOUNT', 20.00, NULL, 'USD', ARRAY['BIWEEKLY']::pay_frequency[], e.hire_date, 'Cestaticket quincenal ($40 mensual / 2)'
   FROM employee e, concept c
  WHERE e.employee_code = 'EMP-001' AND c.code = 'CESTATICKET';
 

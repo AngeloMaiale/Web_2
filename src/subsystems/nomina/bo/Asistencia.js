@@ -1,9 +1,8 @@
 'use strict';
 const db = require('../../db/DBComponent');
 const auditLogger = require('../../../core/AuditLogger');
-const { NotFoundError, ValidationError, BusinessRuleError } = require('../../../core/Errors');
+const { assertFound, ValidationError, BusinessRuleError } = require('../../../core/Errors');
 const {
-  unwrapDto,
   requireObject,
   optionalText,
   requirePositiveInt,
@@ -19,11 +18,10 @@ const {
 const MAX_OVERTIME_WEEKLY = 10;
 const MAX_OVERTIME_ANNUAL = 100;
 
-// Gestiona jornadas trabajadas, tipos de hora extra y aprobación LOTTT
+// Gestiona jornadas trabajadas, tipos de hora extra y aprobación LOTTT (tx 30-35)
 class Asistencia {
   // Lista registros de horas trabajadas con filtros opcionales
-  async listarHoras(rawDto = {}, rawContext = {}) {
-    const { dto } = unwrapDto(rawDto, rawContext);
+  async listarHoras(dto = {}, _context = {}) {
     const data = requireObject(dto);
 
     const companyId = optionalPositiveInt(data.companyId, 'companyId');
@@ -35,14 +33,21 @@ class Asistencia {
     return db.exe('listarHoras', [companyId, employeeId, fromDate, toDate]);
   }
 
-  // Registra o actualiza las horas trabajadas de un empleado en una fecha
-  async registrarHoras(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  // Registra o actualiza horas trabajadas bloqueando fechas anteriores al ingreso o en períodos aprobados/cerrados
+  async registrarHoras(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
     const emp = await this._requireEmpleadoActivo(employeeId);
     const workDate = requireIsoDate(data.workDate, 'Fecha de trabajo');
+    assertDateRange(emp.hireDate, workDate, 'Fecha de ingreso', 'Fecha de trabajo');
+
+    const lockedRows = await db.exe('existePeriodoBloqueadoFecha', [emp.companyId, workDate]);
+    if (lockedRows[0]) {
+      throw new BusinessRuleError(
+        `No se pueden modificar horas del ${workDate} porque el período #${lockedRows[0].id} está ${lockedRows[0].status}`
+      );
+    }
 
     const regularHours = optionalNumber(data.regularHours, 'Horas regulares', { min: 0, max: 24 }) ?? 0;
     const nightHours = optionalNumber(data.nightHours, 'Horas nocturnas', { min: 0, max: 24 }) ?? 0;
@@ -84,13 +89,12 @@ class Asistencia {
   }
 
   // Lista el catálogo de tipos de hora extra con sus recargos
-  async listarTiposExtra(_rawDto = {}, _rawContext = {}) {
+  async listarTiposExtra(_dto = {}, _context = {}) {
     return db.exe('listarTiposExtra', []);
   }
 
   // Lista solicitudes y aprobaciones de horas extra con filtros opcionales
-  async listarHorasExtra(rawDto = {}, rawContext = {}) {
-    const { dto } = unwrapDto(rawDto, rawContext);
+  async listarHorasExtra(dto = {}, _context = {}) {
     const data = requireObject(dto);
 
     const companyId = optionalPositiveInt(data.companyId, 'companyId');
@@ -104,20 +108,17 @@ class Asistencia {
   }
 
   // Registra horas extra validando el tope LOTTT de 10h/semana y 100h/año
-  async registrarHoraExtra(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async registrarHoraExtra(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
-    await this._requireEmpleadoActivo(employeeId);
+    const emp = await this._requireEmpleadoActivo(employeeId);
     const workDate = requireIsoDate(data.workDate, 'Fecha de trabajo');
+    assertDateRange(emp.hireDate, workDate, 'Fecha de ingreso', 'Fecha de trabajo');
     const overtimeTypeId = requirePositiveInt(data.overtimeTypeId, 'overtimeTypeId');
     const hours = requireNumber(data.hours, 'Horas extra', { min: 0.25, max: 12, allowZero: false });
 
-    const typeRows = await db.exe('getTipoExtraById', [overtimeTypeId]);
-    if (!typeRows[0]) {
-      throw new NotFoundError(`Tipo de hora extra ${overtimeTypeId} no encontrado`);
-    }
+    assertFound(await db.exe('getTipoExtraById', [overtimeTypeId]), `Tipo de hora extra ${overtimeTypeId} no encontrado`);
 
     return db.withTransaction(async (txDb) => {
       const prevRows = await txDb.exe('getHoraExtraUnica', [employeeId, workDate, overtimeTypeId]);
@@ -161,18 +162,13 @@ class Asistencia {
   }
 
   // Aprueba o revoca la aprobación de una hora extra pendiente de liquidar
-  async aprobarHoraExtra(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async aprobarHoraExtra(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const id = requirePositiveInt(data.id, 'id');
     const approve = optionalBoolean(data.approve, 'approve') ?? true;
 
-    const prevRows = await db.exe('getHoraExtraById', [id]);
-    const prev = prevRows[0];
-    if (!prev) {
-      throw new NotFoundError(`Registro de hora extra ${id} no encontrado`);
-    }
+    const prev = assertFound(await db.exe('getHoraExtraById', [id]), `Registro de hora extra ${id} no encontrado`);
     if (prev.payrollRunId) {
       throw new BusinessRuleError('No se puede cambiar la aprobación de una hora extra ya liquidada');
     }
@@ -195,11 +191,7 @@ class Asistencia {
 
   // Verifica que el empleado exista y no esté egresado
   async _requireEmpleadoActivo(employeeId) {
-    const rows = await db.exe('getEmpleadoById', [employeeId]);
-    const emp = rows[0];
-    if (!emp) {
-      throw new NotFoundError(`Empleado ${employeeId} no encontrado`);
-    }
+    const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
     if (emp.status === 'TERMINATED') {
       throw new BusinessRuleError('No se puede registrar asistencia a un empleado egresado');
     }

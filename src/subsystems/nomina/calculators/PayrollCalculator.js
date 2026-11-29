@@ -1,11 +1,7 @@
 'use strict';
 const { BusinessRuleError } = require('../../../core/Errors');
+const { round2 } = require('../../../core/Validator');
 const { convertToUsd } = require('../../../core/BcvRateService');
-
-// Redondea un número a 2 decimales
-function round2(n) {
-  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-}
 
 // Cuenta la cantidad exacta de días lunes dentro del rango inclusive [startIso, endIso]
 function countMondays(startIso, endIso) {
@@ -22,7 +18,7 @@ function countMondays(startIso, endIso) {
   return mondays;
 }
 
-// Calcula asignaciones, deducciones, aportes patronales y recibo en USD para un empleado
+// Calcula asignaciones, deducciones, aportes patronales, advertencias y recibo en USD
 function calculateEmployeePayroll({
   employee,
   terms,
@@ -40,18 +36,21 @@ function calculateEmployeePayroll({
   loanInstallments,
 }) {
   const lines = [];
+  const warnings = [];
   let salaryEarningsUsd = 0;
   let nonSalaryEarningsUsd = 0;
   let totalDeductionsUsd = 0;
   let employerCostUsd = 0;
 
   const baseConcept = findRequiredConcept(conceptsByCode, conceptsByCategory, 'BASE_SALARY', 'BASE_SALARY');
-  const { periodBaseUsd, monthlyNormalUsd, hourlyRateUsd } = computeBaseSalary({
+  const { periodBaseUsd, monthlyNormalUsd: baseMonthlyNormalUsd, hourlyRateUsd } = computeBaseSalary({
+    employee,
     terms,
     timeEntries,
     rates,
     baseConcept,
     lines,
+    warnings,
   });
   salaryEarningsUsd = round2(salaryEarningsUsd + periodBaseUsd);
 
@@ -136,6 +135,14 @@ function calculateEmployeePayroll({
     });
   }
 
+  // Si un trabajador por hora no registró horas pero sí devengó asignaciones salariales, estima la base mensual
+  const freqScale = terms.payFrequency === 'MONTHLY'
+    ? 1
+    : (terms.payFrequency === 'BIWEEKLY' ? 2 : 52 / 12);
+  const monthlyNormalUsd = baseMonthlyNormalUsd > 0
+    ? baseMonthlyNormalUsd
+    : (salaryEarningsUsd > 0 ? round2(salaryEarningsUsd * freqScale) : 0);
+
   // Retenciones legales (IVSS, RPE, FAOV, INCES) usando reglas activas en BD
   for (const rule of legalRules) {
     if (salaryEarningsUsd <= 0) break;
@@ -150,9 +157,11 @@ function calculateEmployeePayroll({
     const empContribution = round2(cappedBase * factor * rule.employerRate);
 
     if (empDeduction > 0) {
-      const dedConcept = findByLegalRule(conceptsByCode, rule.code, 'DEDUCTION') || conceptsByCode.get(rule.code);
+      const byCode = conceptsByCode.get(rule.code);
+      const dedConcept = findByLegalRule(conceptsByCode, rule.code, 'DEDUCTION')
+        || (byCode && byCode.kind === 'DEDUCTION' && byCode.active ? byCode : null);
       if (!dedConcept) {
-        throw new BusinessRuleError(`Falta un concepto de deducción asociado a la regla legal ${rule.code}`);
+        throw new BusinessRuleError(`Falta un concepto de deducción activo asociado a la regla legal ${rule.code}`);
       }
       totalDeductionsUsd = round2(totalDeductionsUsd + empDeduction);
       lines.push({
@@ -184,7 +193,7 @@ function calculateEmployeePayroll({
   }
 
   // Retención ISLR (AR-I)
-  if (islrRate > 0) {
+  if (islrRate > 0 && salaryEarningsUsd > 0) {
     const islrAmount = round2(salaryEarningsUsd * islrRate);
     if (islrAmount > 0) {
       const islrConcept = findRequiredConcept(conceptsByCode, conceptsByCategory, 'ISLR', 'TAX_WITHHOLDING');
@@ -223,9 +232,14 @@ function calculateEmployeePayroll({
   const netPayUsd = round2(totalEarningsUsd - totalDeductionsUsd);
 
   if (netPayUsd < 0) {
-    throw new BusinessRuleError(
-      `El neto a pagar resulta negativo (${netPayUsd} USD) para ${employee.firstName} ${employee.lastName}`
-    );
+    warnings.push({
+      code: 'NEGATIVE_NET_PAY',
+      employeeId: employee.id,
+      employeeCode: employee.employeeCode,
+      employeeName: `${employee.firstName} ${employee.lastName}`,
+      netPayUsd,
+      message: `El neto a pagar de ${employee.firstName} ${employee.lastName} es negativo (${netPayUsd} USD); revise horas o deducciones antes de aprobar`,
+    });
   }
 
   return {
@@ -238,11 +252,12 @@ function calculateEmployeePayroll({
     netPay: netPayUsd,
     employerCost: employerCostUsd,
     lines,
+    warnings,
   };
 }
 
 // Calcula el sueldo base del período (FIXED o HOURLY con recargos nocturnos y feriados LOTTT)
-function computeBaseSalary({ terms, timeEntries, rates, baseConcept, lines }) {
+function computeBaseSalary({ employee, terms, timeEntries, rates, baseConcept, lines, warnings }) {
   const baseUsd = convertToUsd(terms.salaryAmount, terms.currency, rates);
 
   if (terms.salaryType === 'FIXED') {
@@ -292,6 +307,16 @@ function computeBaseSalary({ terms, timeEntries, rates, baseConcept, lines }) {
   const holidayAmount = round2(holidaySurchargeSum);
   const periodBaseUsd = round2(regAmount + nightAmount + holidayAmount);
 
+  if (periodBaseUsd === 0) {
+    warnings.push({
+      code: 'NO_TIME_ENTRIES',
+      employeeId: employee.id,
+      employeeCode: employee.employeeCode,
+      employeeName: `${employee.firstName} ${employee.lastName}`,
+      message: `${employee.firstName} ${employee.lastName} (por hora) no tiene horas trabajadas registradas en este período`,
+    });
+  }
+
   if (regAmount > 0) {
     lines.push({
       conceptId: baseConcept.id,
@@ -335,7 +360,7 @@ function computeBaseSalary({ terms, timeEntries, rates, baseConcept, lines }) {
   return { periodBaseUsd, monthlyNormalUsd, hourlyRateUsd };
 }
 
-// Busca un concepto por código legal y tipo de incidencia
+// Busca un concepto activo por código legal y tipo de incidencia
 function findByLegalRule(conceptsByCode, legalRuleCode, kind) {
   for (const c of conceptsByCode.values()) {
     if (c.legalRuleCode === legalRuleCode && c.kind === kind && c.active) {
@@ -345,7 +370,7 @@ function findByLegalRule(conceptsByCode, legalRuleCode, kind) {
   return null;
 }
 
-// Busca un concepto obligatorio por código o categoría
+// Busca un concepto obligatorio activo por código o categoría
 function findRequiredConcept(conceptsByCode, conceptsByCategory, code, category) {
   const byCode = conceptsByCode.get(code);
   if (byCode && byCode.active) return byCode;
@@ -357,7 +382,6 @@ function findRequiredConcept(conceptsByCode, conceptsByCategory, code, category)
 }
 
 module.exports = {
-  round2,
   countMondays,
   calculateEmployeePayroll,
 };

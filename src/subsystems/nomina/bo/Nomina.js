@@ -1,11 +1,12 @@
 'use strict';
 const db = require('../../db/DBComponent');
+const logger = require('../../../core/Logger');
 const auditLogger = require('../../../core/AuditLogger');
-const { NotFoundError, ForbiddenError, ValidationError, BusinessRuleError } = require('../../../core/Errors');
+const { assertFound, ConflictError, ForbiddenError, ValidationError, BusinessRuleError } = require('../../../core/Errors');
 const { fetchAndStoreOfficialRate, convertToUsd, convertUsdToVes } = require('../../../core/BcvRateService');
-const { round2, countMondays, calculateEmployeePayroll } = require('../calculators/PayrollCalculator');
+const { countMondays, calculateEmployeePayroll } = require('../calculators/PayrollCalculator');
 const {
-  unwrapDto,
+  round2,
   isEmployeeRole,
   requireOwnEmployeeId,
   requireObject,
@@ -30,11 +31,10 @@ const ALLOWED_TRANSITIONS = {
   PAID: ['CLOSED'],
 };
 
-// Gestiona períodos, novedades, cálculo en USD, pago en VES con tasa BCV y recibos
+// Gestiona períodos, novedades, cálculo en USD, pago en VES con tasa BCV y recibos (tx 50-60)
 class Nomina {
   // Lista períodos de nómina con totales de la última corrida en USD y VES
-  async listarPeriodos(rawDto = {}, rawContext = {}) {
-    const { dto } = unwrapDto(rawDto, rawContext);
+  async listarPeriodos(dto = {}, _context = {}) {
     const data = requireObject(dto);
 
     const companyId = optionalPositiveInt(data.companyId, 'companyId');
@@ -44,20 +44,16 @@ class Nomina {
     const rows = await db.exe('listarPeriodos', [companyId, frequency, status]);
     return rows.map((row) => ({
       ...row,
-      totalNetVes: row.exchangeRate ? convertUsdToVes(row.totalNetUsd, row.exchangeRate) : null,
+      totalNetVes: convertUsdToVes(row.totalNetUsd, row.exchangeRate),
     }));
   }
 
-  // Crea un período de nómina calculando automáticamente la cantidad de lunes
-  async crearPeriodo(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  // Crea un período de nómina validando no solapamiento y calculando los lunes del rango
+  async crearPeriodo(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const companyId = requirePositiveInt(data.companyId, 'companyId');
-    const companyRows = await db.exe('getEmpresaById', [companyId]);
-    if (!companyRows[0]) {
-      throw new NotFoundError(`Empresa ${companyId} no encontrada`);
-    }
+    assertFound(await db.exe('getEmpresaById', [companyId]), `Empresa ${companyId} no encontrada`);
 
     const frequency = requireEnum(data.frequency, PAY_FREQUENCIES, 'frequency');
     const periodStart = requireIsoDate(data.periodStart, 'Fecha inicio');
@@ -68,6 +64,13 @@ class Nomina {
       ? requireIsoDate(data.payDate, 'Fecha de pago')
       : periodEnd;
     assertDateRange(periodStart, payDate, 'Fecha inicio', 'Fecha de pago');
+
+    const overlap = await db.exe('verificarPeriodoSolapado', [companyId, frequency, periodStart, periodEnd]);
+    if (overlap[0]) {
+      throw new ConflictError(
+        `Ya existe un período ${frequency} que se solapa (${overlap[0].periodStart} al ${overlap[0].periodEnd})`
+      );
+    }
 
     const mondaysCount = countMondays(periodStart, periodEnd);
     const rows = await db.exe('crearPeriodo', [
@@ -87,8 +90,7 @@ class Nomina {
   }
 
   // Lista novedades puntuales filtradas por período o empleado
-  async listarNovedades(rawDto = {}, rawContext = {}) {
-    const { dto } = unwrapDto(rawDto, rawContext);
+  async listarNovedades(dto = {}, _context = {}) {
     const data = requireObject(dto);
 
     const periodId = optionalPositiveInt(data.periodId, 'periodId');
@@ -97,31 +99,28 @@ class Nomina {
     return db.exe('listarNovedades', [periodId, employeeId]);
   }
 
-  // Registra una novedad puntual (bono o descuento) sobre un período abierto
-  async registrarNovedad(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  // Registra una novedad puntual sobre un período abierto o calculado
+  async registrarNovedad(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const periodId = requirePositiveInt(data.periodId, 'periodId');
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
     const conceptId = requirePositiveInt(data.conceptId, 'conceptId');
 
-    const period = await this._requirePeriodo(periodId);
+    const period = assertFound(await db.exe('getPeriodoById', [periodId]), `Período ${periodId} no encontrado`);
     if (!['OPEN', 'CALCULATED'].includes(period.status)) {
       throw new BusinessRuleError(`No se pueden agregar novedades a un período en estado ${period.status}`);
     }
 
-    const empRows = await db.exe('getEmpleadoById', [employeeId]);
-    const emp = empRows[0];
-    if (!emp) throw new NotFoundError(`Empleado ${employeeId} no encontrado`);
+    const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
     if (emp.companyId !== period.companyId) {
       throw new ValidationError('El empleado no pertenece a la empresa del período');
     }
 
-    const conceptRows = await db.exe('getConceptoById', [conceptId]);
-    const concept = conceptRows[0];
-    if (!concept) throw new NotFoundError(`Concepto ${conceptId} no encontrado`);
-    if (!concept.active) throw new BusinessRuleError(`El concepto ${concept.code} está inactivo`);
+    const concept = assertFound(await db.exe('getConceptoById', [conceptId]), `Concepto ${conceptId} no encontrado`);
+    if (!concept.active) {
+      throw new BusinessRuleError(`El concepto ${concept.code} está inactivo`);
+    }
 
     const amount = requireNumber(data.amount, 'Monto', { min: 0.01, allowZero: false });
     const currency = optionalEnum(data.currency, CURRENCIES, 'currency') || 'USD';
@@ -144,41 +143,51 @@ class Nomina {
   }
 
   // Ejecuta una corrida de pre-nómina en USD (n veces mientras el período está OPEN o CALCULATED)
-  async calcular(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async calcular(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const periodId = requirePositiveInt(data.periodId, 'periodId');
-    const period = await this._requirePeriodo(periodId);
+    const period = assertFound(await db.exe('getPeriodoById', [periodId]), `Período ${periodId} no encontrado`);
     if (!['OPEN', 'CALCULATED'].includes(period.status)) {
       throw new BusinessRuleError(
         `El período ${periodId} ya está ${period.status} y no admite nuevas corridas`
       );
     }
 
-    // Consulta la tasa oficial vigente directo desde la API BCV
+    const employees = await db.exe('listarEmpleadosElegiblesNomina', [
+      period.companyId, period.frequency, period.periodStart, period.periodEnd,
+    ]);
+    if (employees.length === 0) {
+      throw new BusinessRuleError(
+        `No hay empleados activos con frecuencia ${period.frequency} vigentes para este período`
+      );
+    }
+
+    // Obtiene tasa BCV (API como máximo 1 vez al día si ya existe o no cambió en BD)
     const rates = await fetchAndStoreOfficialRate();
 
     return db.withTransaction(async (txDb) => {
-      const employees = await txDb.exe('listarEmpleadosElegiblesNomina', [
-        period.companyId, period.frequency, period.periodStart, period.periodEnd,
+      const [
+        params,
+        legalRules,
+        concepts,
+        timeEntries,
+        overtimeEntries,
+        employeeConcepts,
+        novelties,
+        loanInstallments,
+        nextRunRows,
+      ] = await Promise.all([
+        txDb.exe('listarParametrosVigentesFecha', [period.periodEnd]),
+        txDb.exe('listarReglasLeyVigentesFecha', [period.periodEnd]),
+        txDb.exe('listarConceptos', [null, null, true, null]),
+        txDb.exe('listarHorasPeriodoEmpresa', [period.companyId, period.periodStart, period.periodEnd]),
+        txDb.exe('listarHorasExtraPendientesPeriodo', [period.companyId, period.periodStart, period.periodEnd]),
+        txDb.exe('listarConceptosEmpleadosVigentesPeriodo', [period.companyId, period.periodStart, period.periodEnd]),
+        txDb.exe('listarNovedades', [periodId, null]),
+        txDb.exe('listarCuotasPendientesHastaFecha', [period.companyId, period.periodEnd]),
+        txDb.exe('getSiguienteNumeroCorrida', [periodId]),
       ]);
-
-      if (employees.length === 0) {
-        throw new BusinessRuleError(
-          `No hay empleados activos con frecuencia ${period.frequency} vigentes para este período`
-        );
-      }
-
-      const params = await txDb.exe('listarParametrosVigentesFecha', [period.periodEnd]);
-      const legalRules = await txDb.exe('listarReglasLeyVigentesFecha', [period.periodEnd]);
-      const concepts = await txDb.exe('listarConceptos', [null, null, true, null]);
-      const timeEntries = await txDb.exe('listarHorasPeriodoEmpresa', [period.companyId, period.periodStart, period.periodEnd]);
-      const overtimeEntries = await txDb.exe('listarHorasExtraPendientesPeriodo', [period.companyId, period.periodStart, period.periodEnd]);
-      const employeeConcepts = await txDb.exe('listarConceptosEmpleadosVigentesPeriodo', [period.companyId, period.periodStart, period.periodEnd]);
-      const novelties = await txDb.exe('listarNovedades', [periodId, null]);
-      const loanInstallments = await txDb.exe('listarCuotasPendientesHastaFecha', [period.companyId, period.periodEnd]);
-      const nextRunRows = await txDb.exe('getSiguienteNumeroCorrida', [periodId]);
 
       const nextRunNumber = nextRunRows[0].nextRunNumber;
       const runRows = await txDb.exe('crearCorridaNomina', [
@@ -199,6 +208,7 @@ class Nomina {
       const loanByEmp = groupBy(loanInstallments, 'employeeId');
 
       const receipts = [];
+      const warnings = [];
       let totalNetUsd = 0;
       let totalEarningsUsd = 0;
       let totalDeductionsUsd = 0;
@@ -231,6 +241,13 @@ class Nomina {
           novelties: novByEmp.get(emp.id) || [],
           loanInstallments: loanByEmp.get(emp.id) || [],
         });
+
+        if (calc.warnings.length > 0) {
+          warnings.push(...calc.warnings);
+          for (const w of calc.warnings) {
+            logger.warn('Advertencia en corrida de pre-nómina', { periodId, runId: run.id, ...w });
+          }
+        }
 
         const recRows = await txDb.exe('crearReciboNomina', [
           run.id,
@@ -278,7 +295,7 @@ class Nomina {
         tableName: 'payroll_run',
         rowId: run.id,
         action: 'INSERT',
-        newData: { periodId, runNumber: run.runNumber, receiptsCount: receipts.length, totalNetUsd },
+        newData: { periodId, runNumber: run.runNumber, receiptsCount: receipts.length, totalNetUsd, warningsCount: warnings.length },
         actor: context.username || 'system',
       }, txDb);
 
@@ -298,25 +315,23 @@ class Nomina {
           totalDeductions: convertUsdToVes(totalDeductionsUsd, rates.usdToVes),
           netPay: convertUsdToVes(totalNetUsd, rates.usdToVes),
         },
+        warnings,
         receipts,
       };
     });
   }
 
   // Avanza el ciclo del período (APPROVED -> PAID -> CLOSED) y consolida el pago en VES
-  async cambiarEstadoPeriodo(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async cambiarEstadoPeriodo(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const periodId = requirePositiveInt(data.periodId ?? data.id, 'periodId');
     const targetStatus = requireEnum(data.status, PERIOD_STATUSES, 'status');
-    const period = await this._requirePeriodo(periodId);
+    const period = assertFound(await db.exe('getPeriodoById', [periodId]), `Período ${periodId} no encontrado`);
 
     const allowedNext = ALLOWED_TRANSITIONS[period.status] || [];
     if (!allowedNext.includes(targetStatus)) {
-      throw new BusinessRuleError(
-        `Transición inválida de ${period.status} a ${targetStatus}`
-      );
+      throw new BusinessRuleError(`Transición inválida de ${period.status} a ${targetStatus}`);
     }
 
     const latestRunRows = await db.exe('getUltimaCorridaPeriodo', [periodId]);
@@ -325,7 +340,14 @@ class Nomina {
       throw new BusinessRuleError('El período no tiene ninguna corrida calculada');
     }
 
-    // Al procesar el pago (APPROVED -> PAID) obtiene la tasa BCV en vivo para liquidar en VES
+    if (targetStatus === 'APPROVED') {
+      const negativeReceipts = await db.exe('getRecibosNegativosCorrida', [latestRun.id]);
+      if (negativeReceipts.length > 0) {
+        const names = negativeReceipts.map((r) => `${r.firstName} ${r.lastName} (${r.netPay} USD)`).join(', ');
+        throw new BusinessRuleError(`No se puede aprobar el período con recibos negativos: ${names}`);
+      }
+    }
+
     let paymentRates = null;
     if (targetStatus === 'PAID') {
       paymentRates = await fetchAndStoreOfficialRate();
@@ -363,8 +385,7 @@ class Nomina {
   }
 
   // Lista recibos en USD junto a su equivalente en VES (restringido al empleado si es EMPLOYEE)
-  async listarRecibos(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async listarRecibos(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const companyId = optionalPositiveInt(data.companyId, 'companyId');
@@ -387,16 +408,11 @@ class Nomina {
   }
 
   // Obtiene el detalle de un recibo en USD y VES validando propiedad para EMPLOYEE
-  async obtenerRecibo(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async obtenerRecibo(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const receiptId = requirePositiveInt(data.receiptId ?? data.id, 'receiptId');
-    const rows = await db.exe('getReciboById', [receiptId]);
-    const receipt = rows[0];
-    if (!receipt) {
-      throw new NotFoundError(`Recibo ${receiptId} no encontrado`);
-    }
+    const receipt = assertFound(await db.exe('getReciboById', [receiptId]), `Recibo ${receiptId} no encontrado`);
 
     if (isEmployeeRole(context)) {
       const ownId = requireOwnEmployeeId(context);
@@ -421,9 +437,9 @@ class Nomina {
     };
   }
 
-  // Retorna métricas del dashboard adaptadas al perfil activo (ADMIN/PM o EMPLOYEE)
-  async resumenDashboard(_rawDto = {}, rawContext = {}) {
-    const { context } = unwrapDto(_rawDto, rawContext);
+  // Retorna métricas del dashboard adaptadas al perfil activo y empresa opcional
+  async resumenDashboard(dto = {}, context = {}) {
+    const data = requireObject(dto);
 
     if (isEmployeeRole(context)) {
       const ownId = requireOwnEmployeeId(context);
@@ -436,22 +452,24 @@ class Nomina {
       return {
         scope: 'EMPLOYEE',
         ...stats,
-        pendingLoanVes: stats.latestBcvRate ? convertUsdToVes(stats.pendingLoanUsd, stats.latestBcvRate) : null,
+        pendingLoanVes: convertUsdToVes(stats.pendingLoanUsd, stats.latestBcvRate),
         latestReceipt: latest
           ? { ...latest, netPayVes: convertUsdToVes(latest.netPay, latest.exchangeRate) }
           : null,
       };
     }
 
+    const companyId = optionalPositiveInt(data.companyId, 'companyId');
     const [adminRows, latestRunRows] = await Promise.all([
-      db.exe('resumenDashboardAdmin', []),
-      db.exe('resumenUltimaCorridaAdmin', []),
+      db.exe('resumenDashboardAdmin', [companyId]),
+      db.exe('resumenUltimaCorridaAdmin', [companyId]),
     ]);
     const stats = adminRows[0];
     const latestRun = latestRunRows[0] || null;
 
     return {
       scope: 'MANAGEMENT',
+      companyId,
       ...stats,
       latestRun: latestRun
         ? { ...latestRun, totalNetVes: convertUsdToVes(latestRun.totalNetUsd, latestRun.exchangeRate) }
@@ -460,8 +478,7 @@ class Nomina {
   }
 
   // Lista el historial de tasas BCV guardadas en exchange_rate
-  async listarTasasBCV(rawDto = {}, rawContext = {}) {
-    const { dto } = unwrapDto(rawDto, rawContext);
+  async listarTasasBCV(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const fromCcy = optionalEnum(data.fromCcy, ['USD', 'EUR'], 'fromCcy');
@@ -469,34 +486,42 @@ class Nomina {
     const sync = optionalBoolean(data.sync, 'sync');
 
     if (sync) {
-      await fetchAndStoreOfficialRate();
+      const syncResult = await fetchAndStoreOfficialRate();
+      await this._auditRateSync(syncResult, context.username || 'system');
     }
     return db.exe('listarTasasBCV', [fromCcy, limit]);
   }
 
-  // Sincroniza y registra en BD la tasa oficial actual desde la API del BCV
-  async registrarTasaBCV(_rawDto = {}, rawContext = {}) {
-    const { context } = unwrapDto(_rawDto, rawContext);
-    const result = await fetchAndStoreOfficialRate();
-
-    await auditLogger.log({
-      tableName: 'exchange_rate',
-      rowId: result.usdRecord.id,
-      action: 'INSERT',
-      newData: result.usdRecord,
-      actor: context.username || 'system',
-    });
-
+  // Sincroniza la tasa oficial vigente desde la API del BCV y actualiza BD solo si cambió
+  async registrarTasaBCV(dto = {}, context = {}) {
+    const data = requireObject(dto);
+    const force = optionalBoolean(data.force, 'force') ?? true;
+    const result = await fetchAndStoreOfficialRate(null, { force });
+    await this._auditRateSync(result, context.username || 'system');
     return result;
   }
 
-  // Verifica que el período exista
-  async _requirePeriodo(periodId) {
-    const rows = await db.exe('getPeriodoById', [periodId]);
-    if (!rows[0]) {
-      throw new NotFoundError(`Período ${periodId} no encontrado`);
+  // Registra auditoría cuando una sincronización BCV inserta o actualiza tasas en BD
+  async _auditRateSync(result, actor) {
+    if (!result?.changed) return;
+    if (result.usdAction && result.usdRecord) {
+      await auditLogger.log({
+        tableName: 'exchange_rate',
+        rowId: result.usdRecord.id,
+        action: result.usdAction,
+        newData: result.usdRecord,
+        actor,
+      });
     }
-    return rows[0];
+    if (result.eurAction && result.eurRecord) {
+      await auditLogger.log({
+        tableName: 'exchange_rate',
+        rowId: result.eurRecord.id,
+        action: result.eurAction,
+        newData: result.eurRecord,
+        actor,
+      });
+    }
   }
 }
 
@@ -513,7 +538,7 @@ function indexConcepts(concepts) {
   return { conceptsByCode, conceptsByCategory };
 }
 
-// Agrupa un arreglo de registros por una llave entera (ej. employeeId)
+// Agrupa un arreglo de registros por una llave entera
 function groupBy(items, key) {
   const map = new Map();
   for (const item of items) {

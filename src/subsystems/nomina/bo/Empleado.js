@@ -1,9 +1,8 @@
 'use strict';
 const db = require('../../db/DBComponent');
 const auditLogger = require('../../../core/AuditLogger');
-const { NotFoundError, ValidationError } = require('../../../core/Errors');
+const { assertFound, NotFoundError, ValidationError } = require('../../../core/Errors');
 const {
-  unwrapDto,
   todayIsoDate,
   requireObject,
   requireText,
@@ -30,11 +29,10 @@ const PAY_FREQUENCIES = ['WEEKLY', 'BIWEEKLY', 'MONTHLY'];
 const SHIFTS = ['DAY', 'NIGHT', 'MIXED'];
 const CURRENCIES = ['USD', 'VES', 'EUR'];
 
-// Gestiona empleados, condiciones laborales y retención ISLR (AR-I)
+// Gestiona empleados, condiciones laborales y retención ISLR AR-I (tx 10-17)
 class Empleado {
   // Lista empleados con filtros opcionales y su término vigente
-  async listar(rawDto = {}, rawContext = {}) {
-    const { dto } = unwrapDto(rawDto, rawContext);
+  async listar(dto = {}, _context = {}) {
     const data = requireObject(dto);
 
     const companyId = optionalPositiveInt(data.companyId, 'companyId');
@@ -55,12 +53,11 @@ class Empleado {
   }
 
   // Obtiene la ficha completa de un empleado junto a sus términos e ISLR
-  async obtener(rawDto = {}, rawContext = {}) {
-    const { dto } = unwrapDto(rawDto, rawContext);
+  async obtener(dto = {}, _context = {}) {
     const data = requireObject(dto);
 
     const id = requirePositiveInt(data.id, 'id');
-    const emp = await this._requireEmpleado(id);
+    const emp = assertFound(await db.exe('getEmpleadoById', [id]), `Empleado ${id} no encontrado`);
 
     const [terms, bankRows, islrHistory] = await Promise.all([
       db.exe('listarTerminosEmpleado', [id]),
@@ -77,15 +74,11 @@ class Empleado {
   }
 
   // Crea un empleado con cuenta bancaria opcional y registra auditoría
-  async crear(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async crear(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const companyId = requirePositiveInt(data.companyId, 'companyId');
-    const companyRows = await db.exe('getEmpresaById', [companyId]);
-    if (!companyRows[0]) {
-      throw new NotFoundError(`Empresa ${companyId} no encontrada`);
-    }
+    assertFound(await db.exe('getEmpresaById', [companyId]), `Empresa ${companyId} no encontrada`);
 
     const employeeCode = requireText(data.employeeCode, 'Código de empleado', { min: 1, max: 40 });
     const nationalId = requireCedula(data.nationalId, 'Cédula');
@@ -130,13 +123,12 @@ class Empleado {
     });
   }
 
-  // Actualiza los datos básicos de un empleado existente
-  async actualizar(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  // Actualiza los datos básicos y cuenta bancaria de un empleado existente
+  async actualizar(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const id = requirePositiveInt(data.id, 'id');
-    const prev = await this._requireEmpleado(id);
+    const prev = assertFound(await db.exe('getEmpleadoById', [id]), `Empleado ${id} no encontrado`);
 
     const employeeCode = data.employeeCode !== undefined
       ? requireText(data.employeeCode, 'Código de empleado', { min: 1, max: 40 })
@@ -163,7 +155,9 @@ class Empleado {
     const status = data.status !== undefined
       ? requireEnum(data.status, EMPLOYEE_STATUSES, 'status')
       : prev.status;
-    const bankInput = this._parseBankAccountInput(data);
+
+    const removeBank = data.removeBankAccount === true || data.bankAccount === null;
+    const bankInput = removeBank ? null : this._parseBankAccountInput(data);
 
     return db.withTransaction(async (txDb) => {
       const rows = await txDb.exe('actualizarEmpleado', [
@@ -173,35 +167,42 @@ class Empleado {
       ]);
       const updated = rows[0];
 
-      let bankAccount = null;
-      if (bankInput) {
+      const currentBank = (await txDb.exe('getCuentaBancariaPrimaria', [id]))[0] || null;
+      let bankAccount = currentBank;
+
+      if (removeBank && currentBank) {
         await txDb.exe('desactivarCuentaPrimaria', [id]);
+        bankAccount = null;
+      } else if (bankInput && !isSameBankAccount(currentBank, bankInput)) {
+        if (currentBank) {
+          await txDb.exe('desactivarCuentaPrimaria', [id]);
+        }
         const bankRows = await txDb.exe('crearCuentaBancaria', [
           id, bankInput.bankName, bankInput.accountNo, bankInput.accountType, bankInput.currency,
         ]);
         bankAccount = bankRows[0];
       }
 
+      const result = { ...updated, bankAccount };
       await auditLogger.log({
         tableName: 'employee',
         rowId: id,
         action: 'UPDATE',
-        oldData: prev,
-        newData: bankAccount ? { ...updated, bankAccount } : updated,
+        oldData: { ...prev, bankAccount: currentBank },
+        newData: result,
         actor: context.username || 'system',
       }, txDb);
 
-      return bankAccount ? { ...updated, bankAccount } : updated;
+      return result;
     });
   }
 
   // Cambia el estado laboral de un empleado y gestiona la fecha de egreso
-  async cambiarEstado(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async cambiarEstado(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const id = requirePositiveInt(data.id, 'id');
-    const prev = await this._requireEmpleado(id);
+    const prev = assertFound(await db.exe('getEmpleadoById', [id]), `Empleado ${id} no encontrado`);
     const status = requireEnum(data.status, EMPLOYEE_STATUSES, 'status');
 
     let terminationDate = data.terminationDate !== undefined
@@ -210,7 +211,7 @@ class Empleado {
 
     if (status === 'TERMINATED' && !terminationDate) {
       terminationDate = todayIsoDate();
-    } else if (status === 'ACTIVE' && data.terminationDate === undefined) {
+    } else if (status !== 'TERMINATED' && data.terminationDate === undefined) {
       terminationDate = null;
     }
     assertDateRange(prev.hireDate, terminationDate, 'Fecha de ingreso', 'Fecha de egreso');
@@ -231,23 +232,21 @@ class Empleado {
   }
 
   // Lista el historial de términos laborales de un empleado
-  async listarTerminos(rawDto = {}, rawContext = {}) {
-    const { dto } = unwrapDto(rawDto, rawContext);
+  async listarTerminos(dto = {}, _context = {}) {
     const data = requireObject(dto);
 
     const employeeId = requirePositiveInt(data.employeeId ?? data.id, 'employeeId');
-    await this._requireEmpleado(employeeId);
+    assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
 
     return db.exe('listarTerminosEmpleado', [employeeId]);
   }
 
   // Asigna nuevas condiciones salariales validando jornada LOTTT y sin solapamientos
-  async asignarTerminos(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  async asignarTerminos(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
-    const emp = await this._requireEmpleado(employeeId);
+    const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
 
     const departmentId = optionalPositiveInt(data.departmentId, 'departmentId');
     const positionId = optionalPositiveInt(data.positionId, 'positionId');
@@ -260,11 +259,12 @@ class Empleado {
     const shift = optionalEnum(data.shift, SHIFTS, 'shift') || 'DAY';
 
     const defaultHours = { DAY: [40, 8], NIGHT: [35, 7], MIXED: [37.5, 7.5] }[shift];
-    const weeklyHours = optionalNumber(data.weeklyHours, 'Horas semanales', { min: 1, max: 44 }) ?? defaultHours[0];
-    const dailyHours = optionalNumber(data.dailyHours, 'Horas diarias', { min: 1, max: 12 }) ?? defaultHours[1];
+    const weeklyHours = optionalNumber(data.weeklyHours, 'Horas semanales', { min: 1, max: 40 }) ?? defaultHours[0];
+    const dailyHours = optionalNumber(data.dailyHours, 'Horas diarias', { min: 1, max: 8 }) ?? defaultHours[1];
     validateLotttSchedule(shift, weeklyHours, dailyHours);
 
     const effectiveFrom = requireIsoDate(data.effectiveFrom, 'Fecha de vigencia');
+    assertDateRange(emp.hireDate, effectiveFrom, 'Fecha de ingreso', 'Fecha de vigencia');
     const effectiveTo = optionalIsoDate(data.effectiveTo, 'Fecha fin de vigencia');
     assertDateRange(effectiveFrom, effectiveTo, 'Fecha de vigencia', 'Fecha fin de vigencia');
     const closePrevious = data.closePrevious !== false;
@@ -294,16 +294,16 @@ class Empleado {
     });
   }
 
-  // Registra el porcentaje de retención ISLR (AR-I) declarado por el empleado
-  async guardarISLR(rawDto = {}, rawContext = {}) {
-    const { dto, context } = unwrapDto(rawDto, rawContext);
+  // Registra el porcentaje de retención ISLR AR-I declarado por el empleado
+  async guardarISLR(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
-    await this._requireEmpleado(employeeId);
+    const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
 
     const percentage = requireNumber(data.percentage, 'Porcentaje ISLR (0 a 1)', { min: 0, max: 1 });
     const effectiveFrom = requireIsoDate(data.effectiveFrom, 'Fecha de vigencia');
+    assertDateRange(emp.hireDate, effectiveFrom, 'Fecha de ingreso', 'Fecha de vigencia');
     const effectiveTo = optionalIsoDate(data.effectiveTo, 'Fecha fin de vigencia');
     assertDateRange(effectiveFrom, effectiveTo, 'Fecha de vigencia', 'Fecha fin de vigencia');
     const declaredOn = optionalIsoDate(data.declaredOn, 'Fecha de declaración') || todayIsoDate();
@@ -328,28 +328,17 @@ class Empleado {
     });
   }
 
-  // Verifica y retorna un empleado existente o lanza NotFoundError
-  async _requireEmpleado(id) {
-    const rows = await db.exe('getEmpleadoById', [id]);
-    if (!rows[0]) {
-      throw new NotFoundError(`Empleado ${id} no encontrado`);
-    }
-    return rows[0];
-  }
-
   // Valida que departamento y cargo existan y pertenezcan a la empresa del empleado
   async _assertOrgBelongsToCompany(companyId, departmentId, positionId) {
     if (departmentId) {
-      const deptRows = await db.exe('getDepartamentoById', [departmentId]);
-      if (!deptRows[0]) throw new NotFoundError(`Departamento ${departmentId} no encontrado`);
-      if (deptRows[0].companyId !== companyId) {
+      const dept = assertFound(await db.exe('getDepartamentoById', [departmentId]), `Departamento ${departmentId} no encontrado`);
+      if (dept.companyId !== companyId) {
         throw new ValidationError('El departamento no pertenece a la empresa del empleado');
       }
     }
     if (positionId) {
-      const posRows = await db.exe('getCargoById', [positionId]);
-      if (!posRows[0]) throw new NotFoundError(`Cargo ${positionId} no encontrado`);
-      if (posRows[0].companyId !== companyId) {
+      const pos = assertFound(await db.exe('getCargoById', [positionId]), `Cargo ${positionId} no encontrado`);
+      if (pos.companyId !== companyId) {
         throw new ValidationError('El cargo no pertenece a la empresa del empleado');
       }
     }
@@ -375,6 +364,17 @@ class Empleado {
       currency: optionalEnum(src.currency ?? src.bankCurrency, CURRENCIES, 'Moneda bancaria') || 'VES',
     };
   }
+}
+
+// Compara si los datos bancarios entrantes coinciden con la cuenta primaria vigente
+function isSameBankAccount(current, next) {
+  if (!current || !next) return false;
+  return (
+    current.bankName === next.bankName &&
+    current.accountNo === next.accountNo &&
+    current.accountType === next.accountType &&
+    current.currency === next.currency
+  );
 }
 
 module.exports = Empleado;

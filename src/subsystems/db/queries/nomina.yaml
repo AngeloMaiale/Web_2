@@ -4,7 +4,7 @@
 
 listarEmpresas: |
   SELECT id,
-         legal_name AS nombre,
+         legal_name AS "legalName",
          rif,
          ivss_employer_no AS "ivssEmployerNo",
          address,
@@ -14,7 +14,7 @@ listarEmpresas: |
 
 getEmpresaById: |
   SELECT id,
-         legal_name AS nombre,
+         legal_name AS "legalName",
          rif,
          ivss_employer_no AS "ivssEmployerNo",
          address,
@@ -26,7 +26,7 @@ crearEmpresa: |
   INSERT INTO company (legal_name, rif, ivss_employer_no, address)
   VALUES ($1, $2, $3, $4)
   RETURNING id,
-            legal_name AS nombre,
+            legal_name AS "legalName",
             rif,
             ivss_employer_no AS "ivssEmployerNo",
             address,
@@ -40,7 +40,7 @@ actualizarEmpresa: |
          address = $5
    WHERE id = $1
   RETURNING id,
-            legal_name AS nombre,
+            legal_name AS "legalName",
             rif,
             ivss_employer_no AS "ivssEmployerNo",
             address,
@@ -535,6 +535,15 @@ getAsignacionConceptoById: |
     FROM employee_concept
    WHERE id = $1
 
+existeAsignacionConceptoSolapada: |
+  SELECT id
+    FROM employee_concept
+   WHERE employee_id = $1
+     AND concept_id = $2
+     AND effective_from <= COALESCE($4::date, '9999-12-31'::date)
+     AND COALESCE(effective_to, '9999-12-31'::date) >= $3::date
+   LIMIT 1
+
 asignarConceptoAEmpleado: |
   INSERT INTO employee_concept (
     employee_id, concept_id, mode, amount, percentage,
@@ -655,6 +664,18 @@ esFeriadoFecha: |
   SELECT holiday_date::text AS "holidayDate", name
     FROM holiday
    WHERE holiday_date = $1::date
+
+existePeriodoBloqueadoFecha: |
+  SELECT id,
+         status,
+         period_start::text AS "periodStart",
+         period_end::text AS "periodEnd"
+    FROM payroll_period
+   WHERE company_id = $1
+     AND status IN ('APPROVED', 'PAID', 'CLOSED')
+     AND period_start <= $2::date
+     AND period_end >= $2::date
+   LIMIT 1
 
 getHoraTrabajadaUnica: |
   SELECT id,
@@ -903,6 +924,28 @@ crearCuotaPrestamo: |
             amount::float8 AS amount,
             status
 
+crearCuotasPrestamoLote: |
+  INSERT INTO loan_installment (loan_id, seq, due_date, amount, status)
+  SELECT $1, s.seq, s.due_date, s.amount, 'PENDING'
+    FROM unnest($2::int[], $3::date[], $4::numeric[]) AS s(seq, due_date, amount)
+  RETURNING id,
+            loan_id AS "loanId",
+            seq,
+            due_date::text AS "dueDate",
+            amount::float8 AS amount,
+            status
+
+getUltimaCuotaPrestamo: |
+  SELECT id,
+         loan_id AS "loanId",
+         seq,
+         due_date::text AS "dueDate",
+         amount::float8 AS amount
+    FROM loan_installment
+   WHERE loan_id = $1
+   ORDER BY seq DESC
+   LIMIT 1
+
 cancelarPrestamo: |
   UPDATE loan
      SET status = 'CANCELLED',
@@ -948,6 +991,31 @@ listarTasasBCV: |
    WHERE ($1::text IS NULL OR from_ccy::text = $1)
    ORDER BY rate_date DESC, id DESC
    LIMIT COALESCE($2::int, 50)
+
+getTasasPorFecha: |
+  SELECT id,
+         rate_date::text AS "rateDate",
+         from_ccy AS "fromCcy",
+         to_ccy AS "toCcy",
+         rate::float8 AS rate,
+         source
+    FROM exchange_rate
+   WHERE rate_date = $1::date
+     AND to_ccy = 'VES'
+     AND from_ccy IN ('USD', 'EUR')
+
+getUltimasTasasOficiales: |
+  SELECT DISTINCT ON (from_ccy)
+         id,
+         rate_date::text AS "rateDate",
+         from_ccy AS "fromCcy",
+         to_ccy AS "toCcy",
+         rate::float8 AS rate,
+         source
+    FROM exchange_rate
+   WHERE to_ccy = 'VES'
+     AND from_ccy IN ('USD', 'EUR')
+   ORDER BY from_ccy, rate_date DESC, id DESC
 
 upsertTasaBCV: |
   INSERT INTO exchange_rate (rate_date, from_ccy, to_ccy, rate, source)
@@ -1010,6 +1078,17 @@ getPeriodoById: |
          status
     FROM payroll_period
    WHERE id = $1
+
+verificarPeriodoSolapado: |
+  SELECT id,
+         period_start::text AS "periodStart",
+         period_end::text AS "periodEnd"
+    FROM payroll_period
+   WHERE company_id = $1
+     AND frequency::text = $2
+     AND period_start <= $4::date
+     AND period_end >= $3::date
+   LIMIT 1
 
 crearPeriodo: |
   INSERT INTO payroll_period (
@@ -1233,6 +1312,22 @@ listarCuotasPendientesHastaFecha: |
      AND l.status = 'ACTIVE'
      AND li.status = 'PENDING'
      AND li.due_date <= $2::date
+     AND NOT EXISTS (
+       SELECT 1
+         FROM payroll_receipt_line prl
+         JOIN payroll_receipt rec ON rec.id = prl.receipt_id
+         JOIN payroll_run pr ON pr.id = rec.run_id
+         JOIN payroll_period pp ON pp.id = pr.period_id
+        WHERE prl.loan_installment_id = li.id
+          AND pp.status = 'APPROVED'
+          AND pr.id = (
+            SELECT pr2.id
+              FROM payroll_run pr2
+             WHERE pr2.period_id = pp.id
+             ORDER BY pr2.run_number DESC
+             LIMIT 1
+          )
+     )
    ORDER BY li.due_date, li.seq
 
 crearReciboNomina: |
@@ -1436,17 +1531,30 @@ listarLineasRecibo: |
      END,
      prl.id
 
+getRecibosNegativosCorrida: |
+  SELECT rec.id,
+         rec.employee_id AS "employeeId",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         rec.net_pay::float8 AS "netPay"
+    FROM payroll_receipt rec
+    JOIN employee e ON e.id = rec.employee_id
+   WHERE rec.run_id = $1
+     AND rec.net_pay < 0
+   ORDER BY rec.id
+
 resumenDashboardAdmin: |
   SELECT
-    (SELECT COUNT(*)::int FROM employee WHERE status = 'ACTIVE') AS "activeEmployees",
-    (SELECT COUNT(*)::int FROM payroll_period WHERE status IN ('OPEN', 'CALCULATED', 'APPROVED')) AS "openPeriods",
-    (SELECT COUNT(*)::int FROM loan WHERE status = 'ACTIVE') AS "activeLoans",
-    (SELECT COUNT(*)::int FROM overtime_entry WHERE approved_at IS NULL) AS "pendingOvertime",
+    (SELECT COUNT(*)::int FROM employee WHERE status = 'ACTIVE' AND ($1::bigint IS NULL OR company_id = $1)) AS "activeEmployees",
+    (SELECT COUNT(*)::int FROM payroll_period WHERE status IN ('OPEN', 'CALCULATED', 'APPROVED') AND ($1::bigint IS NULL OR company_id = $1)) AS "openPeriods",
+    (SELECT COUNT(*)::int FROM loan l JOIN employee e ON e.id = l.employee_id WHERE l.status = 'ACTIVE' AND ($1::bigint IS NULL OR e.company_id = $1)) AS "activeLoans",
+    (SELECT COUNT(*)::int FROM overtime_entry oe JOIN employee e ON e.id = oe.employee_id WHERE oe.approved_at IS NULL AND ($1::bigint IS NULL OR e.company_id = $1)) AS "pendingOvertime",
     (SELECT rate::float8 FROM exchange_rate WHERE from_ccy = 'USD' AND to_ccy = 'VES' ORDER BY rate_date DESC, id DESC LIMIT 1) AS "latestBcvRate"
 
 resumenUltimaCorridaAdmin: |
   SELECT pr.id AS "runId",
          pp.id AS "periodId",
+         pp.company_id AS "companyId",
          pp.frequency,
          pp.period_start::text AS "periodStart",
          pp.period_end::text AS "periodEnd",
@@ -1457,6 +1565,7 @@ resumenUltimaCorridaAdmin: |
     FROM payroll_run pr
     JOIN payroll_period pp ON pp.id = pr.period_id
     LEFT JOIN payroll_receipt rec ON rec.run_id = pr.id
+   WHERE ($1::bigint IS NULL OR pp.company_id = $1)
    GROUP BY pr.id, pp.id
    ORDER BY pr.created_at DESC, pr.id DESC
    LIMIT 1

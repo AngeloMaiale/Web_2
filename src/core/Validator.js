@@ -13,22 +13,14 @@ const LOTTT_LIMITS = {
   MIXED: { maxWeekly: 37.5, maxDaily: 7.5 },
 };
 
-// Evita que context desplace al DTO cuando params llega vacío o se omite
-function unwrapDto(dto, context) {
-  if (
-    dto &&
-    typeof dto === 'object' &&
-    !Array.isArray(dto) &&
-    'userId' in dto &&
-    'profiles' in dto &&
-    (!context || (typeof context === 'object' && Object.keys(context).length === 0))
-  ) {
-    return { dto: {}, context: dto };
-  }
-  return {
-    dto: dto === undefined || dto === null ? {} : dto,
-    context: context && typeof context === 'object' ? context : {},
-  };
+// Determina si un valor opcional debe tratarse como vacío (null, undefined o solo espacios)
+function isBlankOptional(value) {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+}
+
+// Redondea un número a 2 decimales
+function round2(n) {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
 // Verifica que la entrada principal sea un objeto plano
@@ -51,9 +43,9 @@ function requireText(value, label, { min = 1, max = 255 } = {}) {
   return clean;
 }
 
-// Valida una cadena opcional retornando null si está vacía
+// Valida una cadena opcional retornando null si está vacía o en blanco
 function optionalText(value, label, { min = 1, max = 255 } = {}) {
-  if (value === undefined || value === null || value === '') {
+  if (isBlankOptional(value)) {
     return null;
   }
   return requireText(value, label, { min, max });
@@ -70,7 +62,7 @@ function requirePositiveInt(value, label) {
 
 // Valida un entero positivo opcional
 function optionalPositiveInt(value, label) {
-  if (value === undefined || value === null || value === '') {
+  if (isBlankOptional(value)) {
     return null;
   }
   return requirePositiveInt(value, label);
@@ -78,7 +70,7 @@ function optionalPositiveInt(value, label) {
 
 // Valida un número finito obligatorio dentro de un rango
 function requireNumber(value, label, { min = 0, max = Number.MAX_SAFE_INTEGER, allowZero = true } = {}) {
-  if (value === undefined || value === null || value === '') {
+  if (isBlankOptional(value)) {
     throw new ValidationError(`${label} es obligatorio`);
   }
   const num = Number(value);
@@ -96,7 +88,7 @@ function requireNumber(value, label, { min = 0, max = Number.MAX_SAFE_INTEGER, a
 
 // Valida un número finito opcional
 function optionalNumber(value, label, options = {}) {
-  if (value === undefined || value === null || value === '') {
+  if (isBlankOptional(value)) {
     return null;
   }
   return requireNumber(value, label, options);
@@ -112,7 +104,7 @@ function requireEnum(value, allowedValues, label) {
 
 // Valida un enum opcional
 function optionalEnum(value, allowedValues, label) {
-  if (value === undefined || value === null || value === '') {
+  if (isBlankOptional(value)) {
     return null;
   }
   return requireEnum(value, allowedValues, label);
@@ -128,7 +120,7 @@ function requireBoolean(value, label) {
 
 // Valida un booleano opcional retornando null si se omite
 function optionalBoolean(value, label) {
-  if (value === undefined || value === null) {
+  if (value === undefined || value === null || value === '') {
     return null;
   }
   return requireBoolean(value, label);
@@ -168,7 +160,7 @@ function requireIsoDate(value, label) {
 
 // Valida una fecha opcional en formato YYYY-MM-DD
 function optionalIsoDate(value, label) {
-  if (value === undefined || value === null || value === '') {
+  if (isBlankOptional(value)) {
     return null;
   }
   return requireIsoDate(value, label);
@@ -192,7 +184,7 @@ function requireRif(value, label = 'RIF') {
 
 // Valida un RIF opcional
 function optionalRif(value, label = 'RIF') {
-  if (value === undefined || value === null || value === '') {
+  if (isBlankOptional(value)) {
     return null;
   }
   return requireRif(value, label);
@@ -209,7 +201,7 @@ function requireCedula(value, label = 'Cédula') {
 
 // Valida formato de cuenta bancaria SUDEBAN opcional de 20 dígitos
 function optionalBankAccount(value, label = 'Cuenta bancaria') {
-  if (value === undefined || value === null || value === '') {
+  if (isBlankOptional(value)) {
     return null;
   }
   const clean = requireText(value, label, { min: 20, max: 20 });
@@ -221,7 +213,7 @@ function optionalBankAccount(value, label = 'Cuenta bancaria') {
 
 // Valida formato de correo electrónico opcional
 function optionalEmail(value, label = 'Correo') {
-  if (value === undefined || value === null || value === '') {
+  if (isBlankOptional(value)) {
     return null;
   }
   const clean = requireText(value, label, { min: 5, max: 150 });
@@ -273,7 +265,7 @@ function requireOwnEmployeeId(context) {
 }
 
 module.exports = {
-  unwrapDto,
+  round2,
   todayIsoDate,
   isEmployeeRole,
   requireOwnEmployeeId,
