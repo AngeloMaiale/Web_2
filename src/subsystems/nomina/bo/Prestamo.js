@@ -5,6 +5,8 @@ const { NotFoundError, ForbiddenError, ValidationError, BusinessRuleError } = re
 const {
   unwrapDto,
   todayIsoDate,
+  isEmployeeRole,
+  requireOwnEmployeeId,
   requireObject,
   optionalText,
   requirePositiveInt,
@@ -32,8 +34,8 @@ class Prestamo {
     let employeeId = optionalPositiveInt(data.employeeId, 'employeeId');
     const status = optionalEnum(data.status, LOAN_STATUSES, 'status');
 
-    if (this._isEmployeeRole(context)) {
-      employeeId = this._requireOwnEmployeeId(context);
+    if (isEmployeeRole(context)) {
+      employeeId = requireOwnEmployeeId(context);
     }
 
     return db.exe('listarPrestamos', [companyId, employeeId, status]);
@@ -51,8 +53,8 @@ class Prestamo {
       throw new NotFoundError(`Préstamo ${loanId} no encontrado`);
     }
 
-    if (this._isEmployeeRole(context)) {
-      const ownId = this._requireOwnEmployeeId(context);
+    if (isEmployeeRole(context)) {
+      const ownId = requireOwnEmployeeId(context);
       if (loan.employeeId !== ownId) {
         throw new ForbiddenError('No tiene permiso para consultar cuotas de otro empleado');
       }
@@ -196,24 +198,6 @@ class Prestamo {
     });
 
     return updated;
-  }
-
-  // Determina si el contexto corresponde exclusivamente al perfil de autoservicio EMPLOYEE
-  _isEmployeeRole(context) {
-    if (context?.activeProfile?.role) {
-      return context.activeProfile.role === 'EMPLOYEE';
-    }
-    const profiles = Array.isArray(context?.profiles) ? context.profiles : [];
-    return profiles.length > 0 && profiles.every((p) => p.role === 'EMPLOYEE');
-  }
-
-  // Exige que el usuario EMPLOYEE tenga vinculado su employeeId
-  _requireOwnEmployeeId(context) {
-    const empId = Number(context?.employeeId ?? context?.activeProfile?.employeeId);
-    if (!Number.isInteger(empId) || empId <= 0) {
-      throw new ForbiddenError('Su perfil de empleado no está vinculado a un trabajador');
-    }
-    return empId;
   }
 }
 

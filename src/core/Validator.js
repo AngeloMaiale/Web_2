@@ -1,5 +1,5 @@
 'use strict';
-const { ValidationError, BusinessRuleError } = require('./Errors');
+const { ValidationError, BusinessRuleError, ForbiddenError } = require('./Errors');
 
 const RIF_REGEX = /^[JVEGP]-\d{8}-\d$/;
 const CEDULA_REGEX = /^[VE]-\d{6,9}$/;
@@ -254,9 +254,29 @@ function todayIsoDate() {
   return `${y}-${m}-${d}`;
 }
 
+// Determina si el contexto corresponde al perfil de autoservicio EMPLOYEE
+function isEmployeeRole(context) {
+  if (context?.activeProfile?.role) {
+    return context.activeProfile.role === 'EMPLOYEE';
+  }
+  const profiles = Array.isArray(context?.profiles) ? context.profiles : [];
+  return profiles.length > 0 && profiles.every((p) => p.role === 'EMPLOYEE');
+}
+
+// Exige que el usuario EMPLOYEE tenga vinculado su employeeId
+function requireOwnEmployeeId(context) {
+  const empId = Number(context?.employeeId ?? context?.activeProfile?.employeeId);
+  if (!Number.isInteger(empId) || empId <= 0) {
+    throw new ForbiddenError('Su perfil de empleado no está vinculado a un trabajador');
+  }
+  return empId;
+}
+
 module.exports = {
   unwrapDto,
   todayIsoDate,
+  isEmployeeRole,
+  requireOwnEmployeeId,
   requireObject,
   requireText,
   optionalText,

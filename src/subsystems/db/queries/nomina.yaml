@@ -934,3 +934,549 @@ saltarCuotaPrestamo: |
             due_date::text AS "dueDate",
             amount::float8 AS amount,
             status
+
+# --- Nómina, Períodos, Tasas BCV y Recibos (tx 50-60) ---
+
+listarTasasBCV: |
+  SELECT id,
+         rate_date::text AS "rateDate",
+         from_ccy AS "fromCcy",
+         to_ccy AS "toCcy",
+         rate::float8 AS rate,
+         source
+    FROM exchange_rate
+   WHERE ($1::text IS NULL OR from_ccy::text = $1)
+   ORDER BY rate_date DESC, id DESC
+   LIMIT COALESCE($2::int, 50)
+
+upsertTasaBCV: |
+  INSERT INTO exchange_rate (rate_date, from_ccy, to_ccy, rate, source)
+  VALUES ($1::date, $2, $3, $4, $5)
+  ON CONFLICT (rate_date, from_ccy, to_ccy) DO UPDATE
+     SET rate = EXCLUDED.rate,
+         source = EXCLUDED.source
+  RETURNING id,
+            rate_date::text AS "rateDate",
+            from_ccy AS "fromCcy",
+            to_ccy AS "toCcy",
+            rate::float8 AS rate,
+            source
+
+listarPeriodos: |
+  SELECT pp.id,
+         pp.company_id AS "companyId",
+         c.legal_name AS "companyName",
+         pp.frequency,
+         pp.period_start::text AS "periodStart",
+         pp.period_end::text AS "periodEnd",
+         pp.pay_date::text AS "payDate",
+         pp.mondays_count AS "mondaysCount",
+         pp.status,
+         lr.id AS "latestRunId",
+         lr.run_number AS "latestRunNumber",
+         lr.exchange_rate::float8 AS "exchangeRate",
+         lr.approved_at AS "approvedAt",
+         COALESCE(lr.receipts_count, 0)::int AS "receiptsCount",
+         COALESCE(lr.total_net_usd, 0)::float8 AS "totalNetUsd"
+    FROM payroll_period pp
+    JOIN company c ON c.id = pp.company_id
+    LEFT JOIN LATERAL (
+      SELECT pr.id,
+             pr.run_number,
+             pr.exchange_rate,
+             pr.approved_at,
+             COUNT(rec.id) AS receipts_count,
+             COALESCE(SUM(rec.net_pay), 0) AS total_net_usd
+        FROM payroll_run pr
+        LEFT JOIN payroll_receipt rec ON rec.run_id = pr.id
+       WHERE pr.period_id = pp.id
+       GROUP BY pr.id
+       ORDER BY pr.run_number DESC
+       LIMIT 1
+    ) lr ON true
+   WHERE ($1::bigint IS NULL OR pp.company_id = $1)
+     AND ($2::text IS NULL OR pp.frequency::text = $2)
+     AND ($3::text IS NULL OR pp.status::text = $3)
+   ORDER BY pp.period_start DESC, pp.id DESC
+
+getPeriodoById: |
+  SELECT id,
+         company_id AS "companyId",
+         frequency,
+         period_start::text AS "periodStart",
+         period_end::text AS "periodEnd",
+         pay_date::text AS "payDate",
+         mondays_count AS "mondaysCount",
+         status
+    FROM payroll_period
+   WHERE id = $1
+
+crearPeriodo: |
+  INSERT INTO payroll_period (
+    company_id, frequency, period_start, period_end, pay_date, mondays_count, status
+  )
+  VALUES ($1, $2, $3::date, $4::date, $5::date, $6, 'OPEN')
+  RETURNING id,
+            company_id AS "companyId",
+            frequency,
+            period_start::text AS "periodStart",
+            period_end::text AS "periodEnd",
+            pay_date::text AS "payDate",
+            mondays_count AS "mondaysCount",
+            status
+
+listarNovedades: |
+  SELECT pn.id,
+         pn.period_id AS "periodId",
+         pn.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         pn.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName",
+         c.kind,
+         c.is_salary AS "isSalary",
+         pn.amount::float8 AS amount,
+         pn.currency,
+         pn.reason,
+         pn.created_at AS "createdAt"
+    FROM payroll_novelty pn
+    JOIN employee e ON e.id = pn.employee_id
+    JOIN concept c ON c.id = pn.concept_id
+   WHERE ($1::bigint IS NULL OR pn.period_id = $1)
+     AND ($2::bigint IS NULL OR pn.employee_id = $2)
+   ORDER BY pn.created_at DESC, pn.id DESC
+
+registrarNovedad: |
+  INSERT INTO payroll_novelty (period_id, employee_id, concept_id, amount, currency, reason)
+  VALUES ($1, $2, $3, $4, $5, $6)
+  RETURNING id,
+            period_id AS "periodId",
+            employee_id AS "employeeId",
+            concept_id AS "conceptId",
+            amount::float8 AS amount,
+            currency,
+            reason,
+            created_at AS "createdAt"
+
+getSiguienteNumeroCorrida: |
+  SELECT COALESCE(MAX(run_number), 0)::int + 1 AS "nextRunNumber"
+    FROM payroll_run
+   WHERE period_id = $1
+
+crearCorridaNomina: |
+  INSERT INTO payroll_run (period_id, run_number, exchange_rate, created_by)
+  VALUES ($1, $2, $3, $4)
+  RETURNING id,
+            period_id AS "periodId",
+            run_number AS "runNumber",
+            exchange_rate::float8 AS "exchangeRate",
+            created_by AS "createdBy",
+            created_at AS "createdAt",
+            approved_at AS "approvedAt"
+
+getUltimaCorridaPeriodo: |
+  SELECT id,
+         period_id AS "periodId",
+         run_number AS "runNumber",
+         exchange_rate::float8 AS "exchangeRate",
+         created_by AS "createdBy",
+         created_at AS "createdAt",
+         approved_at AS "approvedAt"
+    FROM payroll_run
+   WHERE period_id = $1
+   ORDER BY run_number DESC
+   LIMIT 1
+
+listarEmpleadosElegiblesNomina: |
+  SELECT e.id,
+         e.company_id AS "companyId",
+         e.employee_code AS "employeeCode",
+         e.national_id AS "nationalId",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         t.id AS "termsId",
+         t.salary_type AS "salaryType",
+         t.salary_amount::float8 AS "salaryAmount",
+         t.currency AS "termsCurrency",
+         t.pay_frequency AS "payFrequency",
+         t.shift,
+         t.weekly_hours::float8 AS "weeklyHours",
+         t.daily_hours::float8 AS "dailyHours",
+         ba.id AS "bankAccountId",
+         COALESCE(islr.percentage, 0)::float8 AS "islrRate"
+    FROM employee e
+    JOIN LATERAL (
+      SELECT et.*
+        FROM employment_terms et
+       WHERE et.employee_id = e.id
+         AND et.effective_from <= $4::date
+         AND (et.effective_to IS NULL OR et.effective_to >= $3::date)
+       ORDER BY et.effective_from DESC, et.id DESC
+       LIMIT 1
+    ) t ON true
+    LEFT JOIN LATERAL (
+      SELECT id
+        FROM employee_bank_account b
+       WHERE b.employee_id = e.id AND b.is_primary = true
+       LIMIT 1
+    ) ba ON true
+    LEFT JOIN LATERAL (
+      SELECT w.percentage
+        FROM employee_islr_withholding w
+       WHERE w.employee_id = e.id
+         AND w.effective_from <= $4::date
+         AND (w.effective_to IS NULL OR w.effective_to >= $3::date)
+       ORDER BY w.effective_from DESC, w.id DESC
+       LIMIT 1
+    ) islr ON true
+   WHERE e.company_id = $1
+     AND e.status = 'ACTIVE'
+     AND t.pay_frequency::text = $2
+   ORDER BY e.id
+
+listarParametrosVigentesFecha: |
+  SELECT DISTINCT ON (code)
+         id,
+         code,
+         value::float8 AS value,
+         currency
+    FROM statutory_parameter
+   WHERE effective_from <= $1::date
+     AND (effective_to IS NULL OR effective_to >= $1::date)
+   ORDER BY code, effective_from DESC, id DESC
+
+listarReglasLeyVigentesFecha: |
+  SELECT DISTINCT ON (code)
+         id,
+         code,
+         name,
+         employee_rate::float8 AS "employeeRate",
+         employer_rate::float8 AS "employerRate",
+         base_kind AS "baseKind",
+         cap_in_min_wages::float8 AS "capInMinWages",
+         weekly_proration AS "weeklyProration"
+    FROM legal_deduction_rule
+   WHERE effective_from <= $1::date
+     AND (effective_to IS NULL OR effective_to >= $1::date)
+   ORDER BY code, effective_from DESC, id DESC
+
+listarHorasPeriodoEmpresa: |
+  SELECT te.id,
+         te.employee_id AS "employeeId",
+         te.work_date::text AS "workDate",
+         te.regular_hours::float8 AS "regularHours",
+         te.night_hours::float8 AS "nightHours",
+         te.is_rest_day AS "isRestDay",
+         te.is_holiday AS "isHoliday"
+    FROM time_entry te
+    JOIN employee e ON e.id = te.employee_id
+   WHERE e.company_id = $1
+     AND te.work_date >= $2::date
+     AND te.work_date <= $3::date
+   ORDER BY te.work_date
+
+listarHorasExtraPendientesPeriodo: |
+  SELECT oe.id,
+         oe.employee_id AS "employeeId",
+         oe.work_date::text AS "workDate",
+         oe.hours::float8 AS hours,
+         ot.name AS "overtimeTypeName",
+         ot.surcharge_rate::float8 AS "surchargeRate",
+         ot.concept_id AS "conceptId"
+    FROM overtime_entry oe
+    JOIN employee e ON e.id = oe.employee_id
+    JOIN overtime_type ot ON ot.id = oe.overtime_type_id
+   WHERE e.company_id = $1
+     AND oe.work_date >= $2::date
+     AND oe.work_date <= $3::date
+     AND oe.approved_at IS NOT NULL
+     AND oe.payroll_run_id IS NULL
+   ORDER BY oe.work_date, oe.id
+
+listarConceptosEmpleadosVigentesPeriodo: |
+  SELECT ec.id,
+         ec.employee_id AS "employeeId",
+         ec.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName",
+         c.kind,
+         c.is_salary AS "isSalary",
+         ec.mode,
+         ec.amount::float8 AS amount,
+         ec.percentage::float8 AS percentage,
+         ec.currency,
+         ec.applies_to::text[] AS "appliesTo",
+         ec.notes
+    FROM employee_concept ec
+    JOIN employee e ON e.id = ec.employee_id
+    JOIN concept c ON c.id = ec.concept_id
+   WHERE e.company_id = $1
+     AND c.active = true
+     AND ec.effective_from <= $3::date
+     AND (ec.effective_to IS NULL OR ec.effective_to >= $2::date)
+   ORDER BY ec.id
+
+listarCuotasPendientesHastaFecha: |
+  SELECT li.id,
+         li.loan_id AS "loanId",
+         l.employee_id AS "employeeId",
+         l.currency,
+         li.seq,
+         li.due_date::text AS "dueDate",
+         li.amount::float8 AS amount
+    FROM loan_installment li
+    JOIN loan l ON l.id = li.loan_id
+    JOIN employee e ON e.id = l.employee_id
+   WHERE e.company_id = $1
+     AND l.status = 'ACTIVE'
+     AND li.status = 'PENDING'
+     AND li.due_date <= $2::date
+   ORDER BY li.due_date, li.seq
+
+crearReciboNomina: |
+  INSERT INTO payroll_receipt (
+    run_id, employee_id, terms_id, currency,
+    total_earnings, total_deductions, net_pay, employer_cost, bank_account_id
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+  RETURNING id,
+            run_id AS "runId",
+            employee_id AS "employeeId",
+            terms_id AS "termsId",
+            currency,
+            total_earnings::float8 AS "totalEarnings",
+            total_deductions::float8 AS "totalDeductions",
+            net_pay::float8 AS "netPay",
+            employer_cost::float8 AS "employerCost",
+            bank_account_id AS "bankAccountId",
+            paid_at AS "paidAt"
+
+crearLineaReciboNomina: |
+  INSERT INTO payroll_receipt_line (
+    receipt_id, concept_id, description, quantity, base_amount, rate, amount,
+    loan_installment_id, employee_concept_id, overtime_entry_id
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+  RETURNING id
+
+actualizarEstadoPeriodo: |
+  UPDATE payroll_period
+     SET status = $2
+   WHERE id = $1
+  RETURNING id,
+            company_id AS "companyId",
+            frequency,
+            period_start::text AS "periodStart",
+            period_end::text AS "periodEnd",
+            pay_date::text AS "payDate",
+            mondays_count AS "mondaysCount",
+            status
+
+aprobarCorridaNomina: |
+  UPDATE payroll_run
+     SET approved_at = now()
+   WHERE id = $1
+  RETURNING id,
+            period_id AS "periodId",
+            run_number AS "runNumber",
+            exchange_rate::float8 AS "exchangeRate",
+            created_by AS "createdBy",
+            created_at AS "createdAt",
+            approved_at AS "approvedAt"
+
+vincularHorasExtraACorrida: |
+  UPDATE overtime_entry
+     SET payroll_run_id = $1
+   WHERE id IN (
+     SELECT DISTINCT prl.overtime_entry_id
+       FROM payroll_receipt_line prl
+       JOIN payroll_receipt pr ON pr.id = prl.receipt_id
+      WHERE pr.run_id = $1
+        AND prl.overtime_entry_id IS NOT NULL
+   )
+
+actualizarTasaCorrida: |
+  UPDATE payroll_run
+     SET exchange_rate = $2
+   WHERE id = $1
+  RETURNING id,
+            period_id AS "periodId",
+            run_number AS "runNumber",
+            exchange_rate::float8 AS "exchangeRate",
+            approved_at AS "approvedAt"
+
+marcarRecibosPagadosCorrida: |
+  UPDATE payroll_receipt
+     SET paid_at = now()
+   WHERE run_id = $1
+
+marcarCuotasDeducidasCorrida: |
+  UPDATE loan_installment
+     SET status = 'DEDUCTED'
+   WHERE id IN (
+     SELECT DISTINCT prl.loan_installment_id
+       FROM payroll_receipt_line prl
+       JOIN payroll_receipt pr ON pr.id = prl.receipt_id
+      WHERE pr.run_id = $1
+        AND prl.loan_installment_id IS NOT NULL
+   )
+
+cerrarPrestamosSaldados: |
+  UPDATE loan l
+     SET status = 'PAID_OFF'
+   WHERE l.status = 'ACTIVE'
+     AND NOT EXISTS (
+       SELECT 1
+         FROM loan_installment li
+        WHERE li.loan_id = l.id AND li.status = 'PENDING'
+     )
+
+listarRecibos: |
+  SELECT rec.id,
+         rec.run_id AS "runId",
+         pr.run_number AS "runNumber",
+         pr.period_id AS "periodId",
+         pp.frequency,
+         pp.period_start::text AS "periodStart",
+         pp.period_end::text AS "periodEnd",
+         pp.pay_date::text AS "payDate",
+         pp.status AS "periodStatus",
+         pr.exchange_rate::float8 AS "exchangeRate",
+         rec.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         rec.currency,
+         rec.total_earnings::float8 AS "totalEarnings",
+         rec.total_deductions::float8 AS "totalDeductions",
+         rec.net_pay::float8 AS "netPay",
+         rec.employer_cost::float8 AS "employerCost",
+         rec.paid_at AS "paidAt"
+    FROM payroll_receipt rec
+    JOIN payroll_run pr ON pr.id = rec.run_id
+    JOIN payroll_period pp ON pp.id = pr.period_id
+    JOIN employee e ON e.id = rec.employee_id
+   WHERE ($1::bigint IS NULL OR pp.company_id = $1)
+     AND ($2::bigint IS NULL OR pr.period_id = $2)
+     AND ($3::bigint IS NULL OR rec.run_id = $3)
+     AND ($4::bigint IS NULL OR rec.employee_id = $4)
+     AND (
+       $3::bigint IS NOT NULL
+       OR pr.id = (
+         SELECT pr2.id
+           FROM payroll_run pr2
+          WHERE pr2.period_id = pp.id
+          ORDER BY pr2.run_number DESC
+          LIMIT 1
+       )
+     )
+   ORDER BY pp.period_start DESC, pr.run_number DESC, e.id
+
+getReciboById: |
+  SELECT rec.id,
+         rec.run_id AS "runId",
+         pr.run_number AS "runNumber",
+         pr.period_id AS "periodId",
+         pp.company_id AS "companyId",
+         pp.frequency,
+         pp.period_start::text AS "periodStart",
+         pp.period_end::text AS "periodEnd",
+         pp.pay_date::text AS "payDate",
+         pp.status AS "periodStatus",
+         pr.exchange_rate::float8 AS "exchangeRate",
+         rec.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         rec.currency,
+         rec.total_earnings::float8 AS "totalEarnings",
+         rec.total_deductions::float8 AS "totalDeductions",
+         rec.net_pay::float8 AS "netPay",
+         rec.employer_cost::float8 AS "employerCost",
+         rec.bank_account_id AS "bankAccountId",
+         ba.bank_name AS "bankName",
+         ba.account_no AS "accountNo",
+         rec.paid_at AS "paidAt"
+    FROM payroll_receipt rec
+    JOIN payroll_run pr ON pr.id = rec.run_id
+    JOIN payroll_period pp ON pp.id = pr.period_id
+    JOIN employee e ON e.id = rec.employee_id
+    LEFT JOIN employee_bank_account ba ON ba.id = rec.bank_account_id
+   WHERE rec.id = $1
+
+listarLineasRecibo: |
+  SELECT prl.id,
+         prl.receipt_id AS "receiptId",
+         prl.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName",
+         c.kind,
+         c.category,
+         c.is_salary AS "isSalary",
+         prl.description,
+         prl.quantity::float8 AS quantity,
+         prl.base_amount::float8 AS "baseAmount",
+         prl.rate::float8 AS rate,
+         prl.amount::float8 AS amount,
+         prl.loan_installment_id AS "loanInstallmentId",
+         prl.employee_concept_id AS "employeeConceptId",
+         prl.overtime_entry_id AS "overtimeEntryId"
+    FROM payroll_receipt_line prl
+    JOIN concept c ON c.id = prl.concept_id
+   WHERE prl.receipt_id = $1
+   ORDER BY
+     CASE c.kind
+       WHEN 'EARNING' THEN 1
+       WHEN 'DEDUCTION' THEN 2
+       ELSE 3
+     END,
+     prl.id
+
+resumenDashboardAdmin: |
+  SELECT
+    (SELECT COUNT(*)::int FROM employee WHERE status = 'ACTIVE') AS "activeEmployees",
+    (SELECT COUNT(*)::int FROM payroll_period WHERE status IN ('OPEN', 'CALCULATED', 'APPROVED')) AS "openPeriods",
+    (SELECT COUNT(*)::int FROM loan WHERE status = 'ACTIVE') AS "activeLoans",
+    (SELECT COUNT(*)::int FROM overtime_entry WHERE approved_at IS NULL) AS "pendingOvertime",
+    (SELECT rate::float8 FROM exchange_rate WHERE from_ccy = 'USD' AND to_ccy = 'VES' ORDER BY rate_date DESC, id DESC LIMIT 1) AS "latestBcvRate"
+
+resumenUltimaCorridaAdmin: |
+  SELECT pr.id AS "runId",
+         pp.id AS "periodId",
+         pp.frequency,
+         pp.period_start::text AS "periodStart",
+         pp.period_end::text AS "periodEnd",
+         pp.status AS "periodStatus",
+         pr.exchange_rate::float8 AS "exchangeRate",
+         COUNT(rec.id)::int AS "receiptsCount",
+         COALESCE(SUM(rec.net_pay), 0)::float8 AS "totalNetUsd"
+    FROM payroll_run pr
+    JOIN payroll_period pp ON pp.id = pr.period_id
+    LEFT JOIN payroll_receipt rec ON rec.run_id = pr.id
+   GROUP BY pr.id, pp.id
+   ORDER BY pr.created_at DESC, pr.id DESC
+   LIMIT 1
+
+resumenDashboardEmpleado: |
+  SELECT
+    (SELECT COUNT(*)::int
+       FROM payroll_receipt rec
+       JOIN payroll_run pr ON pr.id = rec.run_id
+      WHERE rec.employee_id = $1
+        AND pr.id = (
+          SELECT pr2.id
+            FROM payroll_run pr2
+           WHERE pr2.period_id = pr.period_id
+           ORDER BY pr2.run_number DESC
+           LIMIT 1
+        )) AS "receiptsCount",
+    (SELECT COUNT(*)::int FROM loan WHERE employee_id = $1 AND status = 'ACTIVE') AS "activeLoans",
+    (SELECT COALESCE(SUM(li.amount), 0)::float8
+       FROM loan_installment li
+       JOIN loan l ON l.id = li.loan_id
+      WHERE l.employee_id = $1 AND l.status = 'ACTIVE' AND li.status = 'PENDING') AS "pendingLoanUsd",
+    (SELECT rate::float8 FROM exchange_rate WHERE from_ccy = 'USD' AND to_ccy = 'VES' ORDER BY rate_date DESC, id DESC LIMIT 1) AS "latestBcvRate"
