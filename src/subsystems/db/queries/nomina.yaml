@@ -627,3 +627,310 @@ upsertParametroLegal: |
             currency,
             effective_from::text AS "effectiveFrom",
             effective_to::text AS "effectiveTo"
+
+# --- Asistencia, Jornadas y Horas Extra (tx 30-35) ---
+
+listarHoras: |
+  SELECT te.id,
+         te.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         te.work_date::text AS "workDate",
+         te.regular_hours::float8 AS "regularHours",
+         te.night_hours::float8 AS "nightHours",
+         te.is_rest_day AS "isRestDay",
+         te.is_holiday AS "isHoliday",
+         te.source
+    FROM time_entry te
+    JOIN employee e ON e.id = te.employee_id
+   WHERE ($1::bigint IS NULL OR e.company_id = $1)
+     AND ($2::bigint IS NULL OR te.employee_id = $2)
+     AND ($3::date IS NULL OR te.work_date >= $3::date)
+     AND ($4::date IS NULL OR te.work_date <= $4::date)
+   ORDER BY te.work_date DESC, te.employee_id, te.id DESC
+
+esFeriadoFecha: |
+  SELECT holiday_date::text AS "holidayDate", name
+    FROM holiday
+   WHERE holiday_date = $1::date
+
+getHoraTrabajadaUnica: |
+  SELECT id,
+         employee_id AS "employeeId",
+         work_date::text AS "workDate",
+         regular_hours::float8 AS "regularHours",
+         night_hours::float8 AS "nightHours",
+         is_rest_day AS "isRestDay",
+         is_holiday AS "isHoliday",
+         source
+    FROM time_entry
+   WHERE employee_id = $1 AND work_date = $2::date
+
+upsertHoraTrabajada: |
+  INSERT INTO time_entry (
+    employee_id, work_date, regular_hours, night_hours, is_rest_day, is_holiday, source
+  )
+  VALUES ($1, $2::date, $3, $4, $5, $6, $7)
+  ON CONFLICT (employee_id, work_date) DO UPDATE
+     SET regular_hours = EXCLUDED.regular_hours,
+         night_hours = EXCLUDED.night_hours,
+         is_rest_day = EXCLUDED.is_rest_day,
+         is_holiday = EXCLUDED.is_holiday,
+         source = EXCLUDED.source
+  RETURNING id,
+            employee_id AS "employeeId",
+            work_date::text AS "workDate",
+            regular_hours::float8 AS "regularHours",
+            night_hours::float8 AS "nightHours",
+            is_rest_day AS "isRestDay",
+            is_holiday AS "isHoliday",
+            source
+
+listarTiposExtra: |
+  SELECT ot.id,
+         ot.code,
+         ot.name,
+         ot.surcharge_rate::float8 AS "surchargeRate",
+         ot.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName"
+    FROM overtime_type ot
+    JOIN concept c ON c.id = ot.concept_id
+   ORDER BY ot.id
+
+getTipoExtraById: |
+  SELECT id,
+         code,
+         name,
+         surcharge_rate::float8 AS "surchargeRate",
+         concept_id AS "conceptId"
+    FROM overtime_type
+   WHERE id = $1
+
+listarHorasExtra: |
+  SELECT oe.id,
+         oe.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         oe.work_date::text AS "workDate",
+         oe.overtime_type_id AS "overtimeTypeId",
+         ot.code AS "overtimeTypeCode",
+         ot.name AS "overtimeTypeName",
+         ot.surcharge_rate::float8 AS "surchargeRate",
+         oe.hours::float8 AS hours,
+         oe.approved_by AS "approvedBy",
+         oe.approved_at AS "approvedAt",
+         oe.payroll_run_id AS "payrollRunId"
+    FROM overtime_entry oe
+    JOIN employee e ON e.id = oe.employee_id
+    JOIN overtime_type ot ON ot.id = oe.overtime_type_id
+   WHERE ($1::bigint IS NULL OR e.company_id = $1)
+     AND ($2::bigint IS NULL OR oe.employee_id = $2)
+     AND ($3::date IS NULL OR oe.work_date >= $3::date)
+     AND ($4::date IS NULL OR oe.work_date <= $4::date)
+     AND ($5::boolean IS NULL OR ($5 = true AND oe.approved_at IS NOT NULL) OR ($5 = false AND oe.approved_at IS NULL))
+   ORDER BY oe.work_date DESC, oe.id DESC
+
+getHoraExtraById: |
+  SELECT id,
+         employee_id AS "employeeId",
+         work_date::text AS "workDate",
+         overtime_type_id AS "overtimeTypeId",
+         hours::float8 AS hours,
+         approved_by AS "approvedBy",
+         approved_at AS "approvedAt",
+         payroll_run_id AS "payrollRunId"
+    FROM overtime_entry
+   WHERE id = $1
+
+getHoraExtraUnica: |
+  SELECT id,
+         employee_id AS "employeeId",
+         work_date::text AS "workDate",
+         overtime_type_id AS "overtimeTypeId",
+         hours::float8 AS hours,
+         approved_by AS "approvedBy",
+         approved_at AS "approvedAt",
+         payroll_run_id AS "payrollRunId"
+    FROM overtime_entry
+   WHERE employee_id = $1 AND work_date = $2::date AND overtime_type_id = $3
+
+sumarHorasExtraSemanaYAnio: |
+  SELECT
+    COALESCE(SUM(hours) FILTER (
+      WHERE work_date >= date_trunc('week', $2::date)::date
+        AND work_date < (date_trunc('week', $2::date) + INTERVAL '7 days')::date
+    ), 0)::float8 AS "weeklyHours",
+    COALESCE(SUM(hours) FILTER (
+      WHERE EXTRACT(YEAR FROM work_date) = EXTRACT(YEAR FROM $2::date)
+    ), 0)::float8 AS "annualHours"
+    FROM overtime_entry
+   WHERE employee_id = $1
+     AND ($3::bigint IS NULL OR id <> $3)
+
+upsertHoraExtra: |
+  INSERT INTO overtime_entry (employee_id, work_date, overtime_type_id, hours)
+  VALUES ($1, $2::date, $3, $4)
+  ON CONFLICT (employee_id, work_date, overtime_type_id) DO UPDATE
+     SET hours = EXCLUDED.hours,
+         approved_by = NULL,
+         approved_at = NULL
+  RETURNING id,
+            employee_id AS "employeeId",
+            work_date::text AS "workDate",
+            overtime_type_id AS "overtimeTypeId",
+            hours::float8 AS hours,
+            approved_by AS "approvedBy",
+            approved_at AS "approvedAt",
+            payroll_run_id AS "payrollRunId"
+
+actualizarAprobacionHoraExtra: |
+  UPDATE overtime_entry
+     SET approved_by = $2,
+         approved_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
+   WHERE id = $1
+  RETURNING id,
+            employee_id AS "employeeId",
+            work_date::text AS "workDate",
+            overtime_type_id AS "overtimeTypeId",
+            hours::float8 AS hours,
+            approved_by AS "approvedBy",
+            approved_at AS "approvedAt",
+            payroll_run_id AS "payrollRunId"
+
+# --- Préstamos y Cuotas (tx 40-44) ---
+
+listarPrestamos: |
+  SELECT l.id,
+         l.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         l.principal::float8 AS principal,
+         l.currency,
+         l.interest_rate::float8 AS "interestRate",
+         l.installments_n AS "installmentsN",
+         l.granted_on::text AS "grantedOn",
+         l.first_deduction::text AS "firstDeduction",
+         l.status,
+         l.notes,
+         COALESCE(SUM(li.amount) FILTER (WHERE li.status = 'PENDING'), 0)::float8 AS "pendingAmount",
+         COALESCE(COUNT(li.id) FILTER (WHERE li.status = 'PENDING'), 0)::int AS "pendingCount",
+         COALESCE(COUNT(li.id) FILTER (WHERE li.status = 'DEDUCTED'), 0)::int AS "deductedCount"
+    FROM loan l
+    JOIN employee e ON e.id = l.employee_id
+    LEFT JOIN loan_installment li ON li.loan_id = l.id
+   WHERE ($1::bigint IS NULL OR e.company_id = $1)
+     AND ($2::bigint IS NULL OR l.employee_id = $2)
+     AND ($3::text IS NULL OR l.status::text = $3)
+   GROUP BY l.id, e.employee_code, e.first_name, e.last_name, e.national_id
+   ORDER BY l.granted_on DESC, l.id DESC
+
+getPrestamoById: |
+  SELECT l.id,
+         l.employee_id AS "employeeId",
+         l.principal::float8 AS principal,
+         l.currency,
+         l.interest_rate::float8 AS "interestRate",
+         l.installments_n AS "installmentsN",
+         l.granted_on::text AS "grantedOn",
+         l.first_deduction::text AS "firstDeduction",
+         l.status,
+         l.notes
+    FROM loan l
+   WHERE l.id = $1
+
+listarCuotasPrestamo: |
+  SELECT id,
+         loan_id AS "loanId",
+         seq,
+         due_date::text AS "dueDate",
+         amount::float8 AS amount,
+         status
+    FROM loan_installment
+   WHERE loan_id = $1
+   ORDER BY seq
+
+getCuotaPrestamoById: |
+  SELECT li.id,
+         li.loan_id AS "loanId",
+         li.seq,
+         li.due_date::text AS "dueDate",
+         li.amount::float8 AS amount,
+         li.status,
+         l.status AS "loanStatus",
+         l.employee_id AS "employeeId"
+    FROM loan_installment li
+    JOIN loan l ON l.id = li.loan_id
+   WHERE li.id = $1
+
+getFrecuenciaActivaEmpleado: |
+  SELECT pay_frequency AS "payFrequency"
+    FROM employment_terms
+   WHERE employee_id = $1
+   ORDER BY (effective_to IS NULL) DESC, effective_from DESC, id DESC
+   LIMIT 1
+
+crearPrestamo: |
+  INSERT INTO loan (
+    employee_id, principal, currency, interest_rate,
+    installments_n, granted_on, first_deduction, status, notes
+  )
+  VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, 'ACTIVE', $8)
+  RETURNING id,
+            employee_id AS "employeeId",
+            principal::float8 AS principal,
+            currency,
+            interest_rate::float8 AS "interestRate",
+            installments_n AS "installmentsN",
+            granted_on::text AS "grantedOn",
+            first_deduction::text AS "firstDeduction",
+            status,
+            notes
+
+crearCuotaPrestamo: |
+  INSERT INTO loan_installment (loan_id, seq, due_date, amount, status)
+  VALUES ($1, $2, $3::date, $4, 'PENDING')
+  RETURNING id,
+            loan_id AS "loanId",
+            seq,
+            due_date::text AS "dueDate",
+            amount::float8 AS amount,
+            status
+
+cancelarPrestamo: |
+  UPDATE loan
+     SET status = 'CANCELLED',
+         notes = COALESCE($2, notes)
+   WHERE id = $1
+  RETURNING id,
+            employee_id AS "employeeId",
+            principal::float8 AS principal,
+            currency,
+            interest_rate::float8 AS "interestRate",
+            installments_n AS "installmentsN",
+            granted_on::text AS "grantedOn",
+            first_deduction::text AS "firstDeduction",
+            status,
+            notes
+
+cancelarCuotasPendientes: |
+  UPDATE loan_installment
+     SET status = 'CANCELLED'
+   WHERE loan_id = $1 AND status = 'PENDING'
+
+saltarCuotaPrestamo: |
+  UPDATE loan_installment
+     SET status = 'SKIPPED'
+   WHERE id = $1
+  RETURNING id,
+            loan_id AS "loanId",
+            seq,
+            due_date::text AS "dueDate",
+            amount::float8 AS amount,
+            status
