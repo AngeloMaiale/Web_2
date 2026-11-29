@@ -2,7 +2,7 @@
 const db = require('../../db/DBComponent');
 const auditLogger = require('../../../core/AuditLogger');
 const { NotFoundError, ForbiddenError, ValidationError, BusinessRuleError } = require('../../../core/Errors');
-const { fetchAndStoreOfficialRate, convertToUsd, convertUsdToVes } = require('../services/BcvRateService');
+const { fetchAndStoreOfficialRate, convertToUsd, convertUsdToVes } = require('../../../core/BcvRateService');
 const { round2, countMondays, calculateEmployeePayroll } = require('../calculators/PayrollCalculator');
 const {
   unwrapDto,

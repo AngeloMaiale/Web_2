@@ -1,6 +1,6 @@
 'use strict';
 const { BusinessRuleError } = require('../../../core/Errors');
-const { convertToUsd } = require('../services/BcvRateService');
+const { convertToUsd } = require('../../../core/BcvRateService');
 
 // Redondea un número a 2 decimales
 function round2(n) {

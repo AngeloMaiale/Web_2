@@ -1,6 +1,6 @@
 'use strict';
-const db = require('../../db/DBComponent');
-const { AppError } = require('../../../core/Errors');
+const db = require('../subsystems/db/DBComponent');
+const { AppError } = require('./Errors');
 
 const DEFAULT_BCV_URL = 'https://ve.dolarapi.com/v1/cotizaciones';
 
