@@ -20,8 +20,9 @@ const ENABLE_HTTPS = String(process.env.ENABLE_HTTPS || '').toLowerCase() === 't
 
 const app = express();
 
-// Configuración CORS
-const allowedOrigins = (process.env.CORS_ORIGIN || `http://localhost:${PORT}`)
+// Configuración CORS acorde al protocolo activo (HTTP o HTTPS)
+const defaultOrigin = ENABLE_HTTPS ? `https://localhost:${HTTPS_PORT}` : `http://localhost:${PORT}`;
+const allowedOrigins = (process.env.CORS_ORIGIN || defaultOrigin)
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
@@ -40,8 +41,8 @@ app.use(cors({
 
 app.use(express.json());
 
-// Adjunta sesión si viene JWT válido en cabecera para trazabilidad en httpLogger
-app.use((req, _res, next) => {
+// Decodifica la sesión JWT solo en rutas /api/* para trazabilidad y reutilización
+app.use('/api', (req, _res, next) => {
   req.sessionUser = jwtSession.getSession(req);
   next();
 });
@@ -50,11 +51,13 @@ app.use(logger.httpLogger);
 app.use(express.static(path.join(__dirname, '../frontend')));
 app.use('/api/auth', authRoutes);
 
-// Único endpoint centralizado de procesos (PDF 1)
+// Único endpoint centralizado de procesos de negocio
 app.post('/api/toProcess', async (req, res) => {
   try {
+    await security.ensureLoaded();
+
     // 1. Validar sesión JWT en cabecera
-    const session = req.sessionUser || jwtSession.getSession(req);
+    const session = req.sessionUser;
     if (!session) {
       logger.security('Acceso denegado en /api/toProcess: sin JWT válido', { ip: req.ip });
       throw new AuthError('Debe iniciar sesión');
@@ -108,21 +111,31 @@ app.post('/api/toProcess', async (req, res) => {
   }
 });
 
-// Manejador global de errores (incluye errores CORS o JSON malformado)
+// Respuesta JSON uniforme para endpoints /api/* inexistentes
+app.use('/api', (_req, res) => {
+  res.status(404).json({ ok: false, code: 'NOT_FOUND', message: 'Endpoint API no encontrado' });
+});
+
+// Manejador global de errores (incluye CORS y JSON malformado)
 app.use((err, _req, res, _next) => {
   if (err && err.type === 'entity.parse.failed') {
     return res.status(400).json({ ok: false, code: 'VALIDATION_ERROR', message: 'JSON inválido en la petición' });
   }
   const { status, body } = translateError(err);
-  logger.error('Error no controlado en Express', { status, error: err?.message });
+  if (status >= 500) {
+    logger.error('Error no controlado en Express', { status, error: err?.message });
+  } else {
+    logger.security('Petición rechazada en capa HTTP', { status, code: body.code, message: body.message });
+  }
   res.status(status).json(body);
 });
 
+// Carga permisos iniciales e inicia servidor HTTP o HTTPS
 async function start() {
   try {
     await security.loadPermission();
   } catch (err) {
-    logger.error('No se pudo cargar la configuración de seguridad al iniciar', {
+    logger.error('No se pudo cargar la configuración de seguridad al iniciar (reintentará en la primera petición)', {
       name: err.name,
       code: err.code || null,
       error: err.message || String(err),

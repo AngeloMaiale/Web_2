@@ -3,6 +3,7 @@ const users = require('./UserRepository');
 const { verify } = require('./PasswordHasher');
 const { ValidationError, AuthError } = require('../../core/Errors');
 
+// Valida presencia y longitud de credenciales de acceso
 function validateCredentials(username, password) {
   if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
     throw new ValidationError('Usuario y contraseña son obligatorios');
@@ -12,6 +13,7 @@ function validateCredentials(username, password) {
   }
 }
 
+// Autentica usuario contra BD y retorna sus perfiles activos
 async function authenticate(username, password) {
   validateCredentials(username, password);
 
@@ -28,8 +30,8 @@ async function authenticate(username, password) {
     username: user.username,
     profiles,
     activeProfile,
-    employeeId: activeProfile?.employeeId ?? null,
+    employeeId: activeProfile ? (activeProfile.employeeId ?? null) : null,
   };
 }
 
-module.exports = { authenticate, ValidationError, AuthError };
+module.exports = { authenticate };

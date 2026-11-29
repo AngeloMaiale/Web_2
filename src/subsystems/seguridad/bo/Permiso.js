@@ -2,10 +2,21 @@
 const db = require('../../db/DBComponent');
 const security = require('../Security');
 const auditLogger = require('../../../core/AuditLogger');
-const { ValidationError } = require('../../../core/Errors');
+const {
+  requireObject,
+  requirePositiveInt,
+  optionalPositiveInt,
+  optionalBoolean,
+  optionalText,
+  optionalEnum,
+} = require('../../../core/Validator');
 
+const AUDIT_ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
+
+// Administra la matriz de permisos de métodos/opciones y consulta la auditoría (tx 80-83)
 class Permiso {
-  async listarMatriz(_filtros = {}, _context = {}) {
+  // Lista roles, métodos, opciones y permisos actuales para la matriz de seguridad
+  async listarMatriz(_dto = {}, _context = {}) {
     const [roles, methods, options, methodPermissions, optionPermissions] = await Promise.all([
       db.exe('listRoles', []),
       db.exe('listAllMethodsForMatrix', []),
@@ -17,16 +28,18 @@ class Permiso {
     return { roles, methods, options, methodPermissions, optionPermissions };
   }
 
-  async actualizarPermisoMetodo(roleId, methodId, allowed = true, context = {}) {
-    const res = await security.setPermissionMethod({
-      roleId: Number(roleId),
-      methodId: Number(methodId),
-      allowed: Boolean(allowed),
-    });
+  // Concede o revoca permiso sobre un método en BD y caché
+  async actualizarPermisoMetodo(dto = {}, context = {}) {
+    const data = requireObject(dto);
+    const roleId = requirePositiveInt(data.roleId, 'roleId');
+    const methodId = requirePositiveInt(data.methodId, 'methodId');
+    const allowed = optionalBoolean(data.allowed, 'allowed') ?? true;
+
+    const res = await security.setPermissionMethod({ roleId, methodId, allowed });
 
     await auditLogger.log({
       tableName: 'permission_method',
-      rowId: Number(methodId),
+      rowId: methodId,
       action: allowed ? 'INSERT' : 'DELETE',
       newData: res,
       actor: context.username || 'system',
@@ -35,16 +48,18 @@ class Permiso {
     return res;
   }
 
-  async actualizarPermisoOpcion(roleId, optionId, allowed = true, context = {}) {
-    const res = await security.setPermissionOption({
-      roleId: Number(roleId),
-      optionId: Number(optionId),
-      allowed: Boolean(allowed),
-    });
+  // Concede o revoca permiso sobre una opción de menú en BD y caché
+  async actualizarPermisoOpcion(dto = {}, context = {}) {
+    const data = requireObject(dto);
+    const roleId = requirePositiveInt(data.roleId, 'roleId');
+    const optionId = requirePositiveInt(data.optionId, 'optionId');
+    const allowed = optionalBoolean(data.allowed, 'allowed') ?? true;
+
+    const res = await security.setPermissionOption({ roleId, optionId, allowed });
 
     await auditLogger.log({
       tableName: 'permission_option',
-      rowId: Number(optionId),
+      rowId: optionId,
       action: allowed ? 'INSERT' : 'DELETE',
       newData: res,
       actor: context.username || 'system',
@@ -53,20 +68,15 @@ class Permiso {
     return res;
   }
 
-  async listarAuditoria(filtros = {}, _context = {}) {
-    const tableName = typeof filtros?.tableName === 'string' && filtros.tableName.trim()
-      ? filtros.tableName.trim()
-      : null;
-    const action = typeof filtros?.action === 'string' && filtros.action.trim()
-      ? filtros.action.trim().toUpperCase()
-      : null;
-    if (action && !['INSERT', 'UPDATE', 'DELETE'].includes(action)) {
-      throw new ValidationError('action debe ser INSERT, UPDATE o DELETE');
-    }
-    const actor = typeof filtros?.actor === 'string' && filtros.actor.trim()
-      ? filtros.actor.trim()
-      : null;
-    const limit = filtros?.limit ? Math.min(Math.max(Number(filtros.limit), 1), 500) : 100;
+  // Lista registros de auditoría con filtros opcionales
+  async listarAuditoria(dto = {}, _context = {}) {
+    const data = requireObject(dto);
+    const tableName = optionalText(data.tableName, 'tableName', { min: 1, max: 100 });
+    const rawAction = optionalText(data.action, 'action', { min: 1, max: 20 });
+    const action = rawAction ? optionalEnum(rawAction.toUpperCase(), AUDIT_ACTIONS, 'action') : null;
+    const actor = optionalText(data.actor, 'actor', { min: 1, max: 100 });
+    const rawLimit = optionalPositiveInt(data.limit, 'limit');
+    const limit = rawLimit ? Math.min(rawLimit, 500) : 100;
 
     return db.exe('listAuditLogs', [tableName, action, actor, limit]);
   }

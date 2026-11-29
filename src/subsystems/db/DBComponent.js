@@ -20,6 +20,7 @@ const YAML_FILES = [
   path.join(__dirname, 'queries/nomina.yaml'),
 ];
 
+// Carga y fusiona sentencias SQL desde YAML detectando claves duplicadas
 function loadSentences() {
   const merged = {};
   for (const filePath of YAML_FILES) {
@@ -31,6 +32,9 @@ function loadSentences() {
     }
     for (const [key, sql] of Object.entries(parsed)) {
       if (typeof sql === 'string' && sql.trim()) {
+        if (Object.prototype.hasOwnProperty.call(merged, key)) {
+          throw new Error(`Sentencia SQL duplicada '${key}' en ${path.basename(filePath)}`);
+        }
         merged[key] = sql.trim();
       }
     }
@@ -40,6 +44,7 @@ function loadSentences() {
 
 const sentences = loadSentences();
 
+// Obtiene una sentencia SQL registrada en YAML
 function getSql(queryName) {
   const sql = sentences[queryName];
   if (!sql) {
@@ -48,12 +53,14 @@ function getSql(queryName) {
   return sql;
 }
 
+// Ejecuta una sentencia YAML fuera de transacción explícita
 async function exe(queryName, params = []) {
   const sql = getSql(queryName);
   const result = await pool.query(sql, params);
   return result.rows;
 }
 
+// Ejecuta un bloque de operaciones dentro de una transacción ACID
 async function withTransaction(fn) {
   const client = await pool.connect();
   const txDb = {
@@ -77,4 +84,9 @@ async function withTransaction(fn) {
   }
 }
 
-module.exports = { exe, withTransaction, pool };
+// Cierra el pool de conexiones para finalización controlada o pruebas
+async function closePool() {
+  await pool.end();
+}
+
+module.exports = { exe, withTransaction, closePool };

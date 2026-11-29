@@ -15,7 +15,7 @@ CREATE TYPE period_status      AS ENUM ('OPEN', 'CALCULATED', 'APPROVED', 'PAID'
 CREATE TYPE loan_status        AS ENUM ('ACTIVE', 'PAID_OFF', 'CANCELLED');
 CREATE TYPE installment_status AS ENUM ('PENDING', 'DEDUCTED', 'SKIPPED', 'CANCELLED');
 CREATE TYPE currency_code      AS ENUM ('VES', 'USD', 'EUR');
-CREATE TYPE legal_base_kind    AS ENUM ('INTEGRAL_SALARY', 'NORMAL_SALARY', 'PROFIT_SHARING');
+CREATE TYPE legal_base_kind    AS ENUM ('INTEGRAL_SALARY', 'NORMAL_SALARY');
 
 CREATE TABLE company (
     id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -80,7 +80,7 @@ CREATE TABLE employment_terms (
     position_id      bigint REFERENCES job_position(id),
     salary_type      salary_type   NOT NULL,
     salary_amount    numeric(18,2) NOT NULL CHECK (salary_amount >= 0),
-    currency         currency_code NOT NULL DEFAULT 'VES',
+    currency         currency_code NOT NULL DEFAULT 'USD',
     pay_frequency    pay_frequency NOT NULL,
     shift            shift_type    NOT NULL DEFAULT 'DAY',
     weekly_hours     numeric(5,2)  NOT NULL DEFAULT 40 CHECK (weekly_hours BETWEEN 1 AND 44),
@@ -135,7 +135,10 @@ CREATE TABLE employee_islr_withholding (
     percentage       numeric(9,6) NOT NULL CHECK (percentage >= 0),
     declared_on      date NOT NULL,
     effective_from   date NOT NULL,
-    effective_to     date
+    effective_to     date,
+    CHECK (effective_to IS NULL OR effective_to >= effective_from),
+    EXCLUDE USING gist (employee_id WITH =,
+                        daterange(effective_from, effective_to, '[]') WITH &&)
 );
 
 CREATE TABLE concept (
@@ -156,11 +159,12 @@ CREATE TABLE employee_concept (
     mode           amount_mode   NOT NULL,
     amount         numeric(18,2),
     percentage     numeric(9,6),
-    currency       currency_code NOT NULL DEFAULT 'VES',
+    currency       currency_code NOT NULL DEFAULT 'USD',
     applies_to     pay_frequency[],
     effective_from date NOT NULL,
     effective_to   date,
     notes          text,
+    CHECK (effective_to IS NULL OR effective_to >= effective_from),
     CHECK ((mode = 'FIXED_AMOUNT'    AND amount IS NOT NULL AND percentage IS NULL) OR
            (mode = 'PERCENT_OF_BASE' AND percentage IS NOT NULL AND amount IS NULL))
 );
@@ -206,7 +210,7 @@ CREATE TABLE loan (
     id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     employee_id      bigint NOT NULL REFERENCES employee(id),
     principal        numeric(18,2) NOT NULL CHECK (principal > 0),
-    currency         currency_code NOT NULL DEFAULT 'VES',
+    currency         currency_code NOT NULL DEFAULT 'USD',
     interest_rate    numeric(9,6)  NOT NULL DEFAULT 0,
     installments_n   integer NOT NULL CHECK (installments_n > 0),
     granted_on       date NOT NULL,
@@ -288,7 +292,7 @@ CREATE TABLE payroll_novelty (
     employee_id  bigint NOT NULL REFERENCES employee(id),
     concept_id   bigint NOT NULL REFERENCES concept(id),
     amount       numeric(18,2) NOT NULL CHECK (amount > 0),
-    currency     currency_code NOT NULL DEFAULT 'VES',
+    currency     currency_code NOT NULL DEFAULT 'USD',
     reason       text,
     created_at   timestamptz NOT NULL DEFAULT now()
 );

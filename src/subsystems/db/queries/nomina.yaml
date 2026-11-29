@@ -1,11 +1,1591 @@
-# Sentencias SQL del subsistema de nómina (archivo propiedad de Integrante 2)
+# Sentencias SQL del subsistema de nómina (Integrante 2)
+
+# --- Organización (Empresa, Departamentos, Cargos) ---
 
 listarEmpresas: |
-  SELECT id, legal_name AS nombre, rif, ivss_employer_no AS "ivssEmployerNo", address
+  SELECT id,
+         legal_name AS "legalName",
+         rif,
+         ivss_employer_no AS "ivssEmployerNo",
+         address,
+         created_at AS "createdAt"
     FROM company
    ORDER BY id
 
+getEmpresaById: |
+  SELECT id,
+         legal_name AS "legalName",
+         rif,
+         ivss_employer_no AS "ivssEmployerNo",
+         address,
+         created_at AS "createdAt"
+    FROM company
+   WHERE id = $1
+
 crearEmpresa: |
-  INSERT INTO company (legal_name, rif)
+  INSERT INTO company (legal_name, rif, ivss_employer_no, address)
+  VALUES ($1, $2, $3, $4)
+  RETURNING id,
+            legal_name AS "legalName",
+            rif,
+            ivss_employer_no AS "ivssEmployerNo",
+            address,
+            created_at AS "createdAt"
+
+actualizarEmpresa: |
+  UPDATE company
+     SET legal_name = $2,
+         rif = $3,
+         ivss_employer_no = $4,
+         address = $5
+   WHERE id = $1
+  RETURNING id,
+            legal_name AS "legalName",
+            rif,
+            ivss_employer_no AS "ivssEmployerNo",
+            address,
+            created_at AS "createdAt"
+
+listarDepartamentos: |
+  SELECT d.id,
+         d.company_id AS "companyId",
+         c.legal_name AS "companyName",
+         d.name
+    FROM department d
+    JOIN company c ON c.id = d.company_id
+   WHERE ($1::bigint IS NULL OR d.company_id = $1)
+   ORDER BY d.company_id, d.name
+
+crearDepartamento: |
+  INSERT INTO department (company_id, name)
   VALUES ($1, $2)
-  RETURNING id, legal_name AS nombre, rif
+  RETURNING id,
+            company_id AS "companyId",
+            name
+
+listarCargos: |
+  SELECT p.id,
+         p.company_id AS "companyId",
+         c.legal_name AS "companyName",
+         p.name
+    FROM job_position p
+    JOIN company c ON c.id = p.company_id
+   WHERE ($1::bigint IS NULL OR p.company_id = $1)
+   ORDER BY p.company_id, p.name
+
+crearCargo: |
+  INSERT INTO job_position (company_id, name)
+  VALUES ($1, $2)
+  RETURNING id,
+            company_id AS "companyId",
+            name
+
+# --- Empleados y Términos Laborales (tx 10-17) ---
+
+listarEmpleados: |
+  SELECT e.id,
+         e.company_id AS "companyId",
+         e.employee_code AS "employeeCode",
+         e.national_id AS "nationalId",
+         e.rif,
+         e.ivss_no AS "ivssNo",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.birth_date::text AS "birthDate",
+         e.email,
+         e.phone,
+         e.hire_date::text AS "hireDate",
+         e.termination_date::text AS "terminationDate",
+         e.status,
+         e.created_at AS "createdAt",
+         t.id AS "termsId",
+         t.department_id AS "departmentId",
+         d.name AS "departmentName",
+         t.position_id AS "positionId",
+         p.name AS "positionName",
+         t.salary_type AS "salaryType",
+         t.salary_amount::float8 AS "salaryAmount",
+         t.currency,
+         t.pay_frequency AS "payFrequency",
+         t.shift,
+         t.weekly_hours::float8 AS "weeklyHours",
+         t.daily_hours::float8 AS "dailyHours",
+         t.effective_from::text AS "termsEffectiveFrom",
+         t.effective_to::text AS "termsEffectiveTo",
+         islr.percentage::float8 AS "islrPercentage"
+    FROM employee e
+    LEFT JOIN LATERAL (
+      SELECT et.*
+        FROM employment_terms et
+       WHERE et.employee_id = e.id
+       ORDER BY (et.effective_to IS NULL) DESC, et.effective_from DESC, et.id DESC
+       LIMIT 1
+    ) t ON true
+    LEFT JOIN department d ON d.id = t.department_id
+    LEFT JOIN job_position p ON p.id = t.position_id
+    LEFT JOIN LATERAL (
+      SELECT w.percentage
+        FROM employee_islr_withholding w
+       WHERE w.employee_id = e.id
+       ORDER BY (w.effective_to IS NULL) DESC, w.effective_from DESC, w.id DESC
+       LIMIT 1
+    ) islr ON true
+   WHERE ($1::bigint IS NULL OR e.company_id = $1)
+     AND ($2::text IS NULL OR e.status::text = $2)
+     AND ($3::bigint IS NULL OR t.department_id = $3)
+     AND ($4::text IS NULL OR t.pay_frequency::text = $4)
+     AND ($5::text IS NULL OR t.salary_type::text = $5)
+     AND (
+       $6::text IS NULL
+       OR lower(e.first_name || ' ' || e.last_name) LIKE '%' || lower($6) || '%'
+       OR lower(e.national_id) LIKE '%' || lower($6) || '%'
+       OR lower(e.employee_code) LIKE '%' || lower($6) || '%'
+     )
+   ORDER BY e.id
+
+getEmpleadoById: |
+  SELECT id,
+         company_id AS "companyId",
+         employee_code AS "employeeCode",
+         national_id AS "nationalId",
+         rif,
+         ivss_no AS "ivssNo",
+         first_name AS "firstName",
+         last_name AS "lastName",
+         birth_date::text AS "birthDate",
+         email,
+         phone,
+         hire_date::text AS "hireDate",
+         termination_date::text AS "terminationDate",
+         status,
+         created_at AS "createdAt"
+    FROM employee
+   WHERE id = $1
+
+getCuentaBancariaPrimaria: |
+  SELECT id,
+         employee_id AS "employeeId",
+         bank_name AS "bankName",
+         account_no AS "accountNo",
+         account_type AS "accountType",
+         currency,
+         is_primary AS "isPrimary"
+    FROM employee_bank_account
+   WHERE employee_id = $1 AND is_primary = true
+   LIMIT 1
+
+crearEmpleado: |
+  INSERT INTO employee (
+    company_id, employee_code, national_id, rif, ivss_no,
+    first_name, last_name, birth_date, email, phone,
+    hire_date, termination_date, status
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+  RETURNING id,
+            company_id AS "companyId",
+            employee_code AS "employeeCode",
+            national_id AS "nationalId",
+            rif,
+            ivss_no AS "ivssNo",
+            first_name AS "firstName",
+            last_name AS "lastName",
+            birth_date::text AS "birthDate",
+            email,
+            phone,
+            hire_date::text AS "hireDate",
+            termination_date::text AS "terminationDate",
+            status,
+            created_at AS "createdAt"
+
+actualizarEmpleado: |
+  UPDATE employee
+     SET employee_code = $2,
+         national_id = $3,
+         rif = $4,
+         ivss_no = $5,
+         first_name = $6,
+         last_name = $7,
+         birth_date = $8,
+         email = $9,
+         phone = $10,
+         hire_date = $11,
+         termination_date = $12,
+         status = $13
+   WHERE id = $1
+  RETURNING id,
+            company_id AS "companyId",
+            employee_code AS "employeeCode",
+            national_id AS "nationalId",
+            rif,
+            ivss_no AS "ivssNo",
+            first_name AS "firstName",
+            last_name AS "lastName",
+            birth_date::text AS "birthDate",
+            email,
+            phone,
+            hire_date::text AS "hireDate",
+            termination_date::text AS "terminationDate",
+            status,
+            created_at AS "createdAt"
+
+cambiarEstadoEmpleado: |
+  UPDATE employee
+     SET status = $2,
+         termination_date = $3
+   WHERE id = $1
+  RETURNING id,
+            company_id AS "companyId",
+            employee_code AS "employeeCode",
+            national_id AS "nationalId",
+            first_name AS "firstName",
+            last_name AS "lastName",
+            hire_date::text AS "hireDate",
+            termination_date::text AS "terminationDate",
+            status
+
+desactivarCuentaPrimaria: |
+  UPDATE employee_bank_account
+     SET is_primary = false
+   WHERE employee_id = $1 AND is_primary = true
+
+crearCuentaBancaria: |
+  INSERT INTO employee_bank_account (employee_id, bank_name, account_no, account_type, currency, is_primary)
+  VALUES ($1, $2, $3, $4, $5, true)
+  RETURNING id,
+            employee_id AS "employeeId",
+            bank_name AS "bankName",
+            account_no AS "accountNo",
+            account_type AS "accountType",
+            currency,
+            is_primary AS "isPrimary"
+
+getDepartamentoById: |
+  SELECT id, company_id AS "companyId", name
+    FROM department
+   WHERE id = $1
+
+getCargoById: |
+  SELECT id, company_id AS "companyId", name
+    FROM job_position
+   WHERE id = $1
+
+listarTerminosEmpleado: |
+  SELECT et.id,
+         et.employee_id AS "employeeId",
+         et.department_id AS "departmentId",
+         d.name AS "departmentName",
+         et.position_id AS "positionId",
+         p.name AS "positionName",
+         et.salary_type AS "salaryType",
+         et.salary_amount::float8 AS "salaryAmount",
+         et.currency,
+         et.pay_frequency AS "payFrequency",
+         et.shift,
+         et.weekly_hours::float8 AS "weeklyHours",
+         et.daily_hours::float8 AS "dailyHours",
+         et.effective_from::text AS "effectiveFrom",
+         et.effective_to::text AS "effectiveTo"
+    FROM employment_terms et
+    LEFT JOIN department d ON d.id = et.department_id
+    LEFT JOIN job_position p ON p.id = et.position_id
+   WHERE et.employee_id = $1
+   ORDER BY et.effective_from DESC, et.id DESC
+
+cerrarTerminoAbierto: |
+  UPDATE employment_terms
+     SET effective_to = ($2::date - INTERVAL '1 day')::date
+   WHERE employee_id = $1
+     AND effective_to IS NULL
+     AND effective_from < $2::date
+  RETURNING id, effective_from::text AS "effectiveFrom", effective_to::text AS "effectiveTo"
+
+asignarTerminosEmpleado: |
+  INSERT INTO employment_terms (
+    employee_id, department_id, position_id,
+    salary_type, salary_amount, currency, pay_frequency,
+    shift, weekly_hours, daily_hours,
+    effective_from, effective_to
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  RETURNING id,
+            employee_id AS "employeeId",
+            department_id AS "departmentId",
+            position_id AS "positionId",
+            salary_type AS "salaryType",
+            salary_amount::float8 AS "salaryAmount",
+            currency,
+            pay_frequency AS "payFrequency",
+            shift,
+            weekly_hours::float8 AS "weeklyHours",
+            daily_hours::float8 AS "dailyHours",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+listarISLRPorEmpleado: |
+  SELECT id,
+         employee_id AS "employeeId",
+         percentage::float8 AS percentage,
+         declared_on::text AS "declaredOn",
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM employee_islr_withholding
+   WHERE employee_id = $1
+   ORDER BY effective_from DESC, id DESC
+
+cerrarISLRAbierto: |
+  UPDATE employee_islr_withholding
+     SET effective_to = ($2::date - INTERVAL '1 day')::date
+   WHERE employee_id = $1
+     AND effective_to IS NULL
+     AND effective_from < $2::date
+  RETURNING id, effective_to::text AS "effectiveTo"
+
+guardarISLREmpleado: |
+  INSERT INTO employee_islr_withholding (
+    employee_id, percentage, declared_on, effective_from, effective_to
+  )
+  VALUES ($1, $2, $3, $4, $5)
+  RETURNING id,
+            employee_id AS "employeeId",
+            percentage::float8 AS percentage,
+            declared_on::text AS "declaredOn",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+# --- Conceptos, Reglas de Ley y Parámetros Legales (tx 20-29) ---
+
+listarConceptos: |
+  SELECT id,
+         code,
+         name,
+         kind,
+         category,
+         is_salary AS "isSalary",
+         legal_rule_code AS "legalRuleCode",
+         active
+    FROM concept
+   WHERE ($1::text IS NULL OR kind::text = $1)
+     AND ($2::text IS NULL OR category::text = $2)
+     AND ($3::boolean IS NULL OR active = $3)
+     AND ($4::boolean IS NULL OR is_salary = $4)
+   ORDER BY kind, id
+
+getConceptoById: |
+  SELECT id,
+         code,
+         name,
+         kind,
+         category,
+         is_salary AS "isSalary",
+         legal_rule_code AS "legalRuleCode",
+         active
+    FROM concept
+   WHERE id = $1
+
+crearConcepto: |
+  INSERT INTO concept (code, name, kind, category, is_salary, legal_rule_code, active)
+  VALUES ($1, $2, $3, $4, $5, $6, $7)
+  RETURNING id,
+            code,
+            name,
+            kind,
+            category,
+            is_salary AS "isSalary",
+            legal_rule_code AS "legalRuleCode",
+            active
+
+actualizarConcepto: |
+  UPDATE concept
+     SET code = $2,
+         name = $3,
+         kind = $4,
+         category = $5,
+         is_salary = $6,
+         legal_rule_code = $7,
+         active = $8
+   WHERE id = $1
+  RETURNING id,
+            code,
+            name,
+            kind,
+            category,
+            is_salary AS "isSalary",
+            legal_rule_code AS "legalRuleCode",
+            active
+
+listarReglasLey: |
+  SELECT id,
+         code,
+         name,
+         employee_rate::float8 AS "employeeRate",
+         employer_rate::float8 AS "employerRate",
+         base_kind AS "baseKind",
+         cap_in_min_wages::float8 AS "capInMinWages",
+         weekly_proration AS "weeklyProration",
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM legal_deduction_rule
+   WHERE ($1::boolean IS NULL OR NOT $1 OR (effective_from <= CURRENT_DATE AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)))
+   ORDER BY code, effective_from DESC
+
+getReglaLeyById: |
+  SELECT id,
+         code,
+         name,
+         employee_rate::float8 AS "employeeRate",
+         employer_rate::float8 AS "employerRate",
+         base_kind AS "baseKind",
+         cap_in_min_wages::float8 AS "capInMinWages",
+         weekly_proration AS "weeklyProration",
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM legal_deduction_rule
+   WHERE id = $1
+
+cerrarReglaLeyAbierta: |
+  UPDATE legal_deduction_rule
+     SET effective_to = ($2::date - INTERVAL '1 day')::date
+   WHERE code = $1
+     AND effective_to IS NULL
+     AND effective_from < $2::date
+
+actualizarReglaLey: |
+  UPDATE legal_deduction_rule
+     SET code = $2,
+         name = $3,
+         employee_rate = $4,
+         employer_rate = $5,
+         base_kind = $6,
+         cap_in_min_wages = $7,
+         weekly_proration = $8,
+         effective_from = $9,
+         effective_to = $10
+   WHERE id = $1
+  RETURNING id,
+            code,
+            name,
+            employee_rate::float8 AS "employeeRate",
+            employer_rate::float8 AS "employerRate",
+            base_kind AS "baseKind",
+            cap_in_min_wages::float8 AS "capInMinWages",
+            weekly_proration AS "weeklyProration",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+upsertReglaLey: |
+  INSERT INTO legal_deduction_rule (
+    code, name, employee_rate, employer_rate, base_kind,
+    cap_in_min_wages, weekly_proration, effective_from, effective_to
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+  ON CONFLICT (code, effective_from) DO UPDATE
+     SET name = EXCLUDED.name,
+         employee_rate = EXCLUDED.employee_rate,
+         employer_rate = EXCLUDED.employer_rate,
+         base_kind = EXCLUDED.base_kind,
+         cap_in_min_wages = EXCLUDED.cap_in_min_wages,
+         weekly_proration = EXCLUDED.weekly_proration,
+         effective_to = EXCLUDED.effective_to
+  RETURNING id,
+            code,
+            name,
+            employee_rate::float8 AS "employeeRate",
+            employer_rate::float8 AS "employerRate",
+            base_kind AS "baseKind",
+            cap_in_min_wages::float8 AS "capInMinWages",
+            weekly_proration AS "weeklyProration",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+listarConceptosPorEmpleado: |
+  SELECT ec.id,
+         ec.employee_id AS "employeeId",
+         ec.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName",
+         c.kind,
+         c.category,
+         c.is_salary AS "isSalary",
+         ec.mode,
+         ec.amount::float8 AS amount,
+         ec.percentage::float8 AS percentage,
+         ec.currency,
+         ec.applies_to::text[] AS "appliesTo",
+         ec.effective_from::text AS "effectiveFrom",
+         ec.effective_to::text AS "effectiveTo",
+         ec.notes
+    FROM employee_concept ec
+    JOIN concept c ON c.id = ec.concept_id
+   WHERE ec.employee_id = $1
+     AND ($2::boolean IS NULL OR NOT $2 OR (ec.effective_to IS NULL OR ec.effective_to >= CURRENT_DATE))
+   ORDER BY ec.effective_from DESC, ec.id DESC
+
+getAsignacionConceptoById: |
+  SELECT id,
+         employee_id AS "employeeId",
+         concept_id AS "conceptId",
+         mode,
+         amount::float8 AS amount,
+         percentage::float8 AS percentage,
+         currency,
+         applies_to::text[] AS "appliesTo",
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo",
+         notes
+    FROM employee_concept
+   WHERE id = $1
+
+existeAsignacionConceptoSolapada: |
+  SELECT id
+    FROM employee_concept
+   WHERE employee_id = $1
+     AND concept_id = $2
+     AND effective_from <= COALESCE($4::date, '9999-12-31'::date)
+     AND COALESCE(effective_to, '9999-12-31'::date) >= $3::date
+   LIMIT 1
+
+asignarConceptoAEmpleado: |
+  INSERT INTO employee_concept (
+    employee_id, concept_id, mode, amount, percentage,
+    currency, applies_to, effective_from, effective_to, notes
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7::pay_frequency[], $8, $9, $10)
+  RETURNING id,
+            employee_id AS "employeeId",
+            concept_id AS "conceptId",
+            mode,
+            amount::float8 AS amount,
+            percentage::float8 AS percentage,
+            currency,
+            applies_to::text[] AS "appliesTo",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo",
+            notes
+
+desactivarAsignacionConcepto: |
+  UPDATE employee_concept
+     SET effective_to = $2
+   WHERE id = $1
+  RETURNING id,
+            employee_id AS "employeeId",
+            concept_id AS "conceptId",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+listarParametrosLegales: |
+  SELECT id,
+         code,
+         description,
+         value::float8 AS value,
+         currency,
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM statutory_parameter
+   WHERE ($1::boolean IS NULL OR NOT $1 OR (effective_from <= CURRENT_DATE AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)))
+   ORDER BY code, effective_from DESC
+
+getParametroLegalById: |
+  SELECT id,
+         code,
+         description,
+         value::float8 AS value,
+         currency,
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM statutory_parameter
+   WHERE id = $1
+
+cerrarParametroLegalAbierto: |
+  UPDATE statutory_parameter
+     SET effective_to = ($2::date - INTERVAL '1 day')::date
+   WHERE code = $1
+     AND effective_to IS NULL
+     AND effective_from < $2::date
+
+actualizarParametroLegal: |
+  UPDATE statutory_parameter
+     SET code = $2,
+         description = $3,
+         value = $4,
+         currency = $5,
+         effective_from = $6,
+         effective_to = $7
+   WHERE id = $1
+  RETURNING id,
+            code,
+            description,
+            value::float8 AS value,
+            currency,
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+upsertParametroLegal: |
+  INSERT INTO statutory_parameter (
+    code, description, value, currency, effective_from, effective_to
+  )
+  VALUES ($1, $2, $3, $4, $5, $6)
+  ON CONFLICT (code, effective_from) DO UPDATE
+     SET description = EXCLUDED.description,
+         value = EXCLUDED.value,
+         currency = EXCLUDED.currency,
+         effective_to = EXCLUDED.effective_to
+  RETURNING id,
+            code,
+            description,
+            value::float8 AS value,
+            currency,
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+# --- Asistencia, Jornadas y Horas Extra (tx 30-35) ---
+
+listarHoras: |
+  SELECT te.id,
+         te.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         te.work_date::text AS "workDate",
+         te.regular_hours::float8 AS "regularHours",
+         te.night_hours::float8 AS "nightHours",
+         te.is_rest_day AS "isRestDay",
+         te.is_holiday AS "isHoliday",
+         te.source
+    FROM time_entry te
+    JOIN employee e ON e.id = te.employee_id
+   WHERE ($1::bigint IS NULL OR e.company_id = $1)
+     AND ($2::bigint IS NULL OR te.employee_id = $2)
+     AND ($3::date IS NULL OR te.work_date >= $3::date)
+     AND ($4::date IS NULL OR te.work_date <= $4::date)
+   ORDER BY te.work_date DESC, te.employee_id, te.id DESC
+
+esFeriadoFecha: |
+  SELECT holiday_date::text AS "holidayDate", name
+    FROM holiday
+   WHERE holiday_date = $1::date
+
+existePeriodoBloqueadoFecha: |
+  SELECT id,
+         status,
+         period_start::text AS "periodStart",
+         period_end::text AS "periodEnd"
+    FROM payroll_period
+   WHERE company_id = $1
+     AND status IN ('APPROVED', 'PAID', 'CLOSED')
+     AND period_start <= $2::date
+     AND period_end >= $2::date
+   LIMIT 1
+
+getHoraTrabajadaUnica: |
+  SELECT id,
+         employee_id AS "employeeId",
+         work_date::text AS "workDate",
+         regular_hours::float8 AS "regularHours",
+         night_hours::float8 AS "nightHours",
+         is_rest_day AS "isRestDay",
+         is_holiday AS "isHoliday",
+         source
+    FROM time_entry
+   WHERE employee_id = $1 AND work_date = $2::date
+
+upsertHoraTrabajada: |
+  INSERT INTO time_entry (
+    employee_id, work_date, regular_hours, night_hours, is_rest_day, is_holiday, source
+  )
+  VALUES ($1, $2::date, $3, $4, $5, $6, $7)
+  ON CONFLICT (employee_id, work_date) DO UPDATE
+     SET regular_hours = EXCLUDED.regular_hours,
+         night_hours = EXCLUDED.night_hours,
+         is_rest_day = EXCLUDED.is_rest_day,
+         is_holiday = EXCLUDED.is_holiday,
+         source = EXCLUDED.source
+  RETURNING id,
+            employee_id AS "employeeId",
+            work_date::text AS "workDate",
+            regular_hours::float8 AS "regularHours",
+            night_hours::float8 AS "nightHours",
+            is_rest_day AS "isRestDay",
+            is_holiday AS "isHoliday",
+            source
+
+listarTiposExtra: |
+  SELECT ot.id,
+         ot.code,
+         ot.name,
+         ot.surcharge_rate::float8 AS "surchargeRate",
+         ot.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName"
+    FROM overtime_type ot
+    JOIN concept c ON c.id = ot.concept_id
+   ORDER BY ot.id
+
+getTipoExtraById: |
+  SELECT id,
+         code,
+         name,
+         surcharge_rate::float8 AS "surchargeRate",
+         concept_id AS "conceptId"
+    FROM overtime_type
+   WHERE id = $1
+
+listarHorasExtra: |
+  SELECT oe.id,
+         oe.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         oe.work_date::text AS "workDate",
+         oe.overtime_type_id AS "overtimeTypeId",
+         ot.code AS "overtimeTypeCode",
+         ot.name AS "overtimeTypeName",
+         ot.surcharge_rate::float8 AS "surchargeRate",
+         oe.hours::float8 AS hours,
+         oe.approved_by AS "approvedBy",
+         oe.approved_at AS "approvedAt",
+         oe.payroll_run_id AS "payrollRunId"
+    FROM overtime_entry oe
+    JOIN employee e ON e.id = oe.employee_id
+    JOIN overtime_type ot ON ot.id = oe.overtime_type_id
+   WHERE ($1::bigint IS NULL OR e.company_id = $1)
+     AND ($2::bigint IS NULL OR oe.employee_id = $2)
+     AND ($3::date IS NULL OR oe.work_date >= $3::date)
+     AND ($4::date IS NULL OR oe.work_date <= $4::date)
+     AND ($5::boolean IS NULL OR ($5 = true AND oe.approved_at IS NOT NULL) OR ($5 = false AND oe.approved_at IS NULL))
+   ORDER BY oe.work_date DESC, oe.id DESC
+
+getHoraExtraById: |
+  SELECT id,
+         employee_id AS "employeeId",
+         work_date::text AS "workDate",
+         overtime_type_id AS "overtimeTypeId",
+         hours::float8 AS hours,
+         approved_by AS "approvedBy",
+         approved_at AS "approvedAt",
+         payroll_run_id AS "payrollRunId"
+    FROM overtime_entry
+   WHERE id = $1
+
+getHoraExtraUnica: |
+  SELECT id,
+         employee_id AS "employeeId",
+         work_date::text AS "workDate",
+         overtime_type_id AS "overtimeTypeId",
+         hours::float8 AS hours,
+         approved_by AS "approvedBy",
+         approved_at AS "approvedAt",
+         payroll_run_id AS "payrollRunId"
+    FROM overtime_entry
+   WHERE employee_id = $1 AND work_date = $2::date AND overtime_type_id = $3
+
+sumarHorasExtraSemanaYAnio: |
+  SELECT
+    COALESCE(SUM(hours) FILTER (
+      WHERE work_date >= date_trunc('week', $2::date)::date
+        AND work_date < (date_trunc('week', $2::date) + INTERVAL '7 days')::date
+    ), 0)::float8 AS "weeklyHours",
+    COALESCE(SUM(hours) FILTER (
+      WHERE EXTRACT(YEAR FROM work_date) = EXTRACT(YEAR FROM $2::date)
+    ), 0)::float8 AS "annualHours"
+    FROM overtime_entry
+   WHERE employee_id = $1
+     AND ($3::bigint IS NULL OR id <> $3)
+
+upsertHoraExtra: |
+  INSERT INTO overtime_entry (employee_id, work_date, overtime_type_id, hours)
+  VALUES ($1, $2::date, $3, $4)
+  ON CONFLICT (employee_id, work_date, overtime_type_id) DO UPDATE
+     SET hours = EXCLUDED.hours,
+         approved_by = NULL,
+         approved_at = NULL
+  RETURNING id,
+            employee_id AS "employeeId",
+            work_date::text AS "workDate",
+            overtime_type_id AS "overtimeTypeId",
+            hours::float8 AS hours,
+            approved_by AS "approvedBy",
+            approved_at AS "approvedAt",
+            payroll_run_id AS "payrollRunId"
+
+actualizarAprobacionHoraExtra: |
+  UPDATE overtime_entry
+     SET approved_by = $2,
+         approved_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
+   WHERE id = $1
+  RETURNING id,
+            employee_id AS "employeeId",
+            work_date::text AS "workDate",
+            overtime_type_id AS "overtimeTypeId",
+            hours::float8 AS hours,
+            approved_by AS "approvedBy",
+            approved_at AS "approvedAt",
+            payroll_run_id AS "payrollRunId"
+
+# --- Préstamos y Cuotas (tx 40-44) ---
+
+listarPrestamos: |
+  SELECT l.id,
+         l.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         l.principal::float8 AS principal,
+         l.currency,
+         l.interest_rate::float8 AS "interestRate",
+         l.installments_n AS "installmentsN",
+         l.granted_on::text AS "grantedOn",
+         l.first_deduction::text AS "firstDeduction",
+         l.status,
+         l.notes,
+         COALESCE(SUM(li.amount) FILTER (WHERE li.status = 'PENDING'), 0)::float8 AS "pendingAmount",
+         COALESCE(COUNT(li.id) FILTER (WHERE li.status = 'PENDING'), 0)::int AS "pendingCount",
+         COALESCE(COUNT(li.id) FILTER (WHERE li.status = 'DEDUCTED'), 0)::int AS "deductedCount"
+    FROM loan l
+    JOIN employee e ON e.id = l.employee_id
+    LEFT JOIN loan_installment li ON li.loan_id = l.id
+   WHERE ($1::bigint IS NULL OR e.company_id = $1)
+     AND ($2::bigint IS NULL OR l.employee_id = $2)
+     AND ($3::text IS NULL OR l.status::text = $3)
+   GROUP BY l.id, e.employee_code, e.first_name, e.last_name, e.national_id
+   ORDER BY l.granted_on DESC, l.id DESC
+
+getPrestamoById: |
+  SELECT l.id,
+         l.employee_id AS "employeeId",
+         l.principal::float8 AS principal,
+         l.currency,
+         l.interest_rate::float8 AS "interestRate",
+         l.installments_n AS "installmentsN",
+         l.granted_on::text AS "grantedOn",
+         l.first_deduction::text AS "firstDeduction",
+         l.status,
+         l.notes
+    FROM loan l
+   WHERE l.id = $1
+
+listarCuotasPrestamo: |
+  SELECT id,
+         loan_id AS "loanId",
+         seq,
+         due_date::text AS "dueDate",
+         amount::float8 AS amount,
+         status
+    FROM loan_installment
+   WHERE loan_id = $1
+   ORDER BY seq
+
+getCuotaPrestamoById: |
+  SELECT li.id,
+         li.loan_id AS "loanId",
+         li.seq,
+         li.due_date::text AS "dueDate",
+         li.amount::float8 AS amount,
+         li.status,
+         l.status AS "loanStatus",
+         l.employee_id AS "employeeId"
+    FROM loan_installment li
+    JOIN loan l ON l.id = li.loan_id
+   WHERE li.id = $1
+
+getFrecuenciaActivaEmpleado: |
+  SELECT pay_frequency AS "payFrequency"
+    FROM employment_terms
+   WHERE employee_id = $1
+   ORDER BY (effective_to IS NULL) DESC, effective_from DESC, id DESC
+   LIMIT 1
+
+crearPrestamo: |
+  INSERT INTO loan (
+    employee_id, principal, currency, interest_rate,
+    installments_n, granted_on, first_deduction, status, notes
+  )
+  VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, 'ACTIVE', $8)
+  RETURNING id,
+            employee_id AS "employeeId",
+            principal::float8 AS principal,
+            currency,
+            interest_rate::float8 AS "interestRate",
+            installments_n AS "installmentsN",
+            granted_on::text AS "grantedOn",
+            first_deduction::text AS "firstDeduction",
+            status,
+            notes
+
+crearCuotaPrestamo: |
+  INSERT INTO loan_installment (loan_id, seq, due_date, amount, status)
+  VALUES ($1, $2, $3::date, $4, 'PENDING')
+  RETURNING id,
+            loan_id AS "loanId",
+            seq,
+            due_date::text AS "dueDate",
+            amount::float8 AS amount,
+            status
+
+crearCuotasPrestamoLote: |
+  INSERT INTO loan_installment (loan_id, seq, due_date, amount, status)
+  SELECT $1, s.seq, s.due_date, s.amount, 'PENDING'
+    FROM unnest($2::int[], $3::date[], $4::numeric[]) AS s(seq, due_date, amount)
+  RETURNING id,
+            loan_id AS "loanId",
+            seq,
+            due_date::text AS "dueDate",
+            amount::float8 AS amount,
+            status
+
+getUltimaCuotaPrestamo: |
+  SELECT id,
+         loan_id AS "loanId",
+         seq,
+         due_date::text AS "dueDate",
+         amount::float8 AS amount
+    FROM loan_installment
+   WHERE loan_id = $1
+   ORDER BY seq DESC
+   LIMIT 1
+
+cancelarPrestamo: |
+  UPDATE loan
+     SET status = 'CANCELLED',
+         notes = COALESCE($2, notes)
+   WHERE id = $1
+  RETURNING id,
+            employee_id AS "employeeId",
+            principal::float8 AS principal,
+            currency,
+            interest_rate::float8 AS "interestRate",
+            installments_n AS "installmentsN",
+            granted_on::text AS "grantedOn",
+            first_deduction::text AS "firstDeduction",
+            status,
+            notes
+
+cancelarCuotasPendientes: |
+  UPDATE loan_installment
+     SET status = 'CANCELLED'
+   WHERE loan_id = $1 AND status = 'PENDING'
+
+saltarCuotaPrestamo: |
+  UPDATE loan_installment
+     SET status = 'SKIPPED'
+   WHERE id = $1
+  RETURNING id,
+            loan_id AS "loanId",
+            seq,
+            due_date::text AS "dueDate",
+            amount::float8 AS amount,
+            status
+
+# --- Nómina, Períodos, Tasas BCV y Recibos (tx 50-60) ---
+
+listarTasasBCV: |
+  SELECT id,
+         rate_date::text AS "rateDate",
+         from_ccy AS "fromCcy",
+         to_ccy AS "toCcy",
+         rate::float8 AS rate,
+         source
+    FROM exchange_rate
+   WHERE ($1::text IS NULL OR from_ccy::text = $1)
+   ORDER BY rate_date DESC, id DESC
+   LIMIT COALESCE($2::int, 50)
+
+getTasasPorFecha: |
+  SELECT id,
+         rate_date::text AS "rateDate",
+         from_ccy AS "fromCcy",
+         to_ccy AS "toCcy",
+         rate::float8 AS rate,
+         source
+    FROM exchange_rate
+   WHERE rate_date = $1::date
+     AND to_ccy = 'VES'
+     AND from_ccy IN ('USD', 'EUR')
+
+getUltimasTasasOficiales: |
+  SELECT DISTINCT ON (from_ccy)
+         id,
+         rate_date::text AS "rateDate",
+         from_ccy AS "fromCcy",
+         to_ccy AS "toCcy",
+         rate::float8 AS rate,
+         source
+    FROM exchange_rate
+   WHERE to_ccy = 'VES'
+     AND from_ccy IN ('USD', 'EUR')
+   ORDER BY from_ccy, rate_date DESC, id DESC
+
+upsertTasaBCV: |
+  INSERT INTO exchange_rate (rate_date, from_ccy, to_ccy, rate, source)
+  VALUES ($1::date, $2, $3, $4, $5)
+  ON CONFLICT (rate_date, from_ccy, to_ccy) DO UPDATE
+     SET rate = EXCLUDED.rate,
+         source = EXCLUDED.source
+  RETURNING id,
+            rate_date::text AS "rateDate",
+            from_ccy AS "fromCcy",
+            to_ccy AS "toCcy",
+            rate::float8 AS rate,
+            source
+
+listarPeriodos: |
+  SELECT pp.id,
+         pp.company_id AS "companyId",
+         c.legal_name AS "companyName",
+         pp.frequency,
+         pp.period_start::text AS "periodStart",
+         pp.period_end::text AS "periodEnd",
+         pp.pay_date::text AS "payDate",
+         pp.mondays_count AS "mondaysCount",
+         pp.status,
+         lr.id AS "latestRunId",
+         lr.run_number AS "latestRunNumber",
+         lr.exchange_rate::float8 AS "exchangeRate",
+         lr.approved_at AS "approvedAt",
+         COALESCE(lr.receipts_count, 0)::int AS "receiptsCount",
+         COALESCE(lr.total_net_usd, 0)::float8 AS "totalNetUsd"
+    FROM payroll_period pp
+    JOIN company c ON c.id = pp.company_id
+    LEFT JOIN LATERAL (
+      SELECT pr.id,
+             pr.run_number,
+             pr.exchange_rate,
+             pr.approved_at,
+             COUNT(rec.id) AS receipts_count,
+             COALESCE(SUM(rec.net_pay), 0) AS total_net_usd
+        FROM payroll_run pr
+        LEFT JOIN payroll_receipt rec ON rec.run_id = pr.id
+       WHERE pr.period_id = pp.id
+       GROUP BY pr.id
+       ORDER BY pr.run_number DESC
+       LIMIT 1
+    ) lr ON true
+   WHERE ($1::bigint IS NULL OR pp.company_id = $1)
+     AND ($2::text IS NULL OR pp.frequency::text = $2)
+     AND ($3::text IS NULL OR pp.status::text = $3)
+   ORDER BY pp.period_start DESC, pp.id DESC
+
+getPeriodoById: |
+  SELECT id,
+         company_id AS "companyId",
+         frequency,
+         period_start::text AS "periodStart",
+         period_end::text AS "periodEnd",
+         pay_date::text AS "payDate",
+         mondays_count AS "mondaysCount",
+         status
+    FROM payroll_period
+   WHERE id = $1
+
+verificarPeriodoSolapado: |
+  SELECT id,
+         period_start::text AS "periodStart",
+         period_end::text AS "periodEnd"
+    FROM payroll_period
+   WHERE company_id = $1
+     AND frequency::text = $2
+     AND period_start <= $4::date
+     AND period_end >= $3::date
+   LIMIT 1
+
+crearPeriodo: |
+  INSERT INTO payroll_period (
+    company_id, frequency, period_start, period_end, pay_date, mondays_count, status
+  )
+  VALUES ($1, $2, $3::date, $4::date, $5::date, $6, 'OPEN')
+  RETURNING id,
+            company_id AS "companyId",
+            frequency,
+            period_start::text AS "periodStart",
+            period_end::text AS "periodEnd",
+            pay_date::text AS "payDate",
+            mondays_count AS "mondaysCount",
+            status
+
+listarNovedades: |
+  SELECT pn.id,
+         pn.period_id AS "periodId",
+         pn.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         pn.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName",
+         c.kind,
+         c.is_salary AS "isSalary",
+         pn.amount::float8 AS amount,
+         pn.currency,
+         pn.reason,
+         pn.created_at AS "createdAt"
+    FROM payroll_novelty pn
+    JOIN employee e ON e.id = pn.employee_id
+    JOIN concept c ON c.id = pn.concept_id
+   WHERE ($1::bigint IS NULL OR pn.period_id = $1)
+     AND ($2::bigint IS NULL OR pn.employee_id = $2)
+   ORDER BY pn.created_at DESC, pn.id DESC
+
+registrarNovedad: |
+  INSERT INTO payroll_novelty (period_id, employee_id, concept_id, amount, currency, reason)
+  VALUES ($1, $2, $3, $4, $5, $6)
+  RETURNING id,
+            period_id AS "periodId",
+            employee_id AS "employeeId",
+            concept_id AS "conceptId",
+            amount::float8 AS amount,
+            currency,
+            reason,
+            created_at AS "createdAt"
+
+getSiguienteNumeroCorrida: |
+  SELECT COALESCE(MAX(run_number), 0)::int + 1 AS "nextRunNumber"
+    FROM payroll_run
+   WHERE period_id = $1
+
+crearCorridaNomina: |
+  INSERT INTO payroll_run (period_id, run_number, exchange_rate, created_by)
+  VALUES ($1, $2, $3, $4)
+  RETURNING id,
+            period_id AS "periodId",
+            run_number AS "runNumber",
+            exchange_rate::float8 AS "exchangeRate",
+            created_by AS "createdBy",
+            created_at AS "createdAt",
+            approved_at AS "approvedAt"
+
+getUltimaCorridaPeriodo: |
+  SELECT id,
+         period_id AS "periodId",
+         run_number AS "runNumber",
+         exchange_rate::float8 AS "exchangeRate",
+         created_by AS "createdBy",
+         created_at AS "createdAt",
+         approved_at AS "approvedAt"
+    FROM payroll_run
+   WHERE period_id = $1
+   ORDER BY run_number DESC
+   LIMIT 1
+
+listarEmpleadosElegiblesNomina: |
+  SELECT e.id,
+         e.company_id AS "companyId",
+         e.employee_code AS "employeeCode",
+         e.national_id AS "nationalId",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         t.id AS "termsId",
+         t.salary_type AS "salaryType",
+         t.salary_amount::float8 AS "salaryAmount",
+         t.currency AS "termsCurrency",
+         t.pay_frequency AS "payFrequency",
+         t.shift,
+         t.weekly_hours::float8 AS "weeklyHours",
+         t.daily_hours::float8 AS "dailyHours",
+         ba.id AS "bankAccountId",
+         COALESCE(islr.percentage, 0)::float8 AS "islrRate"
+    FROM employee e
+    JOIN LATERAL (
+      SELECT et.*
+        FROM employment_terms et
+       WHERE et.employee_id = e.id
+         AND et.effective_from <= $4::date
+         AND (et.effective_to IS NULL OR et.effective_to >= $3::date)
+       ORDER BY et.effective_from DESC, et.id DESC
+       LIMIT 1
+    ) t ON true
+    LEFT JOIN LATERAL (
+      SELECT id
+        FROM employee_bank_account b
+       WHERE b.employee_id = e.id AND b.is_primary = true
+       LIMIT 1
+    ) ba ON true
+    LEFT JOIN LATERAL (
+      SELECT w.percentage
+        FROM employee_islr_withholding w
+       WHERE w.employee_id = e.id
+         AND w.effective_from <= $4::date
+         AND (w.effective_to IS NULL OR w.effective_to >= $3::date)
+       ORDER BY w.effective_from DESC, w.id DESC
+       LIMIT 1
+    ) islr ON true
+   WHERE e.company_id = $1
+     AND e.status = 'ACTIVE'
+     AND t.pay_frequency::text = $2
+   ORDER BY e.id
+
+listarParametrosVigentesFecha: |
+  SELECT DISTINCT ON (code)
+         id,
+         code,
+         value::float8 AS value,
+         currency
+    FROM statutory_parameter
+   WHERE effective_from <= $1::date
+     AND (effective_to IS NULL OR effective_to >= $1::date)
+   ORDER BY code, effective_from DESC, id DESC
+
+listarReglasLeyVigentesFecha: |
+  SELECT DISTINCT ON (code)
+         id,
+         code,
+         name,
+         employee_rate::float8 AS "employeeRate",
+         employer_rate::float8 AS "employerRate",
+         base_kind AS "baseKind",
+         cap_in_min_wages::float8 AS "capInMinWages",
+         weekly_proration AS "weeklyProration"
+    FROM legal_deduction_rule
+   WHERE effective_from <= $1::date
+     AND (effective_to IS NULL OR effective_to >= $1::date)
+   ORDER BY code, effective_from DESC, id DESC
+
+listarHorasPeriodoEmpresa: |
+  SELECT te.id,
+         te.employee_id AS "employeeId",
+         te.work_date::text AS "workDate",
+         te.regular_hours::float8 AS "regularHours",
+         te.night_hours::float8 AS "nightHours",
+         te.is_rest_day AS "isRestDay",
+         te.is_holiday AS "isHoliday"
+    FROM time_entry te
+    JOIN employee e ON e.id = te.employee_id
+   WHERE e.company_id = $1
+     AND te.work_date >= $2::date
+     AND te.work_date <= $3::date
+   ORDER BY te.work_date
+
+listarHorasExtraPendientesPeriodo: |
+  SELECT oe.id,
+         oe.employee_id AS "employeeId",
+         oe.work_date::text AS "workDate",
+         oe.hours::float8 AS hours,
+         ot.name AS "overtimeTypeName",
+         ot.surcharge_rate::float8 AS "surchargeRate",
+         ot.concept_id AS "conceptId"
+    FROM overtime_entry oe
+    JOIN employee e ON e.id = oe.employee_id
+    JOIN overtime_type ot ON ot.id = oe.overtime_type_id
+   WHERE e.company_id = $1
+     AND oe.work_date >= $2::date
+     AND oe.work_date <= $3::date
+     AND oe.approved_at IS NOT NULL
+     AND oe.payroll_run_id IS NULL
+   ORDER BY oe.work_date, oe.id
+
+listarConceptosEmpleadosVigentesPeriodo: |
+  SELECT ec.id,
+         ec.employee_id AS "employeeId",
+         ec.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName",
+         c.kind,
+         c.is_salary AS "isSalary",
+         ec.mode,
+         ec.amount::float8 AS amount,
+         ec.percentage::float8 AS percentage,
+         ec.currency,
+         ec.applies_to::text[] AS "appliesTo",
+         ec.notes
+    FROM employee_concept ec
+    JOIN employee e ON e.id = ec.employee_id
+    JOIN concept c ON c.id = ec.concept_id
+   WHERE e.company_id = $1
+     AND c.active = true
+     AND ec.effective_from <= $3::date
+     AND (ec.effective_to IS NULL OR ec.effective_to >= $2::date)
+   ORDER BY ec.id
+
+listarCuotasPendientesHastaFecha: |
+  SELECT li.id,
+         li.loan_id AS "loanId",
+         l.employee_id AS "employeeId",
+         l.currency,
+         li.seq,
+         li.due_date::text AS "dueDate",
+         li.amount::float8 AS amount
+    FROM loan_installment li
+    JOIN loan l ON l.id = li.loan_id
+    JOIN employee e ON e.id = l.employee_id
+   WHERE e.company_id = $1
+     AND l.status = 'ACTIVE'
+     AND li.status = 'PENDING'
+     AND li.due_date <= $2::date
+     AND NOT EXISTS (
+       SELECT 1
+         FROM payroll_receipt_line prl
+         JOIN payroll_receipt rec ON rec.id = prl.receipt_id
+         JOIN payroll_run pr ON pr.id = rec.run_id
+         JOIN payroll_period pp ON pp.id = pr.period_id
+        WHERE prl.loan_installment_id = li.id
+          AND pp.status = 'APPROVED'
+          AND pr.id = (
+            SELECT pr2.id
+              FROM payroll_run pr2
+             WHERE pr2.period_id = pp.id
+             ORDER BY pr2.run_number DESC
+             LIMIT 1
+          )
+     )
+   ORDER BY li.due_date, li.seq
+
+crearReciboNomina: |
+  INSERT INTO payroll_receipt (
+    run_id, employee_id, terms_id, currency,
+    total_earnings, total_deductions, net_pay, employer_cost, bank_account_id
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+  RETURNING id,
+            run_id AS "runId",
+            employee_id AS "employeeId",
+            terms_id AS "termsId",
+            currency,
+            total_earnings::float8 AS "totalEarnings",
+            total_deductions::float8 AS "totalDeductions",
+            net_pay::float8 AS "netPay",
+            employer_cost::float8 AS "employerCost",
+            bank_account_id AS "bankAccountId",
+            paid_at AS "paidAt"
+
+crearLineaReciboNomina: |
+  INSERT INTO payroll_receipt_line (
+    receipt_id, concept_id, description, quantity, base_amount, rate, amount,
+    loan_installment_id, employee_concept_id, overtime_entry_id
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+  RETURNING id
+
+actualizarEstadoPeriodo: |
+  UPDATE payroll_period
+     SET status = $2
+   WHERE id = $1
+  RETURNING id,
+            company_id AS "companyId",
+            frequency,
+            period_start::text AS "periodStart",
+            period_end::text AS "periodEnd",
+            pay_date::text AS "payDate",
+            mondays_count AS "mondaysCount",
+            status
+
+aprobarCorridaNomina: |
+  UPDATE payroll_run
+     SET approved_at = now()
+   WHERE id = $1
+  RETURNING id,
+            period_id AS "periodId",
+            run_number AS "runNumber",
+            exchange_rate::float8 AS "exchangeRate",
+            created_by AS "createdBy",
+            created_at AS "createdAt",
+            approved_at AS "approvedAt"
+
+vincularHorasExtraACorrida: |
+  UPDATE overtime_entry
+     SET payroll_run_id = $1
+   WHERE id IN (
+     SELECT DISTINCT prl.overtime_entry_id
+       FROM payroll_receipt_line prl
+       JOIN payroll_receipt pr ON pr.id = prl.receipt_id
+      WHERE pr.run_id = $1
+        AND prl.overtime_entry_id IS NOT NULL
+   )
+
+actualizarTasaCorrida: |
+  UPDATE payroll_run
+     SET exchange_rate = $2
+   WHERE id = $1
+  RETURNING id,
+            period_id AS "periodId",
+            run_number AS "runNumber",
+            exchange_rate::float8 AS "exchangeRate",
+            approved_at AS "approvedAt"
+
+marcarRecibosPagadosCorrida: |
+  UPDATE payroll_receipt
+     SET paid_at = now()
+   WHERE run_id = $1
+
+marcarCuotasDeducidasCorrida: |
+  UPDATE loan_installment
+     SET status = 'DEDUCTED'
+   WHERE id IN (
+     SELECT DISTINCT prl.loan_installment_id
+       FROM payroll_receipt_line prl
+       JOIN payroll_receipt pr ON pr.id = prl.receipt_id
+      WHERE pr.run_id = $1
+        AND prl.loan_installment_id IS NOT NULL
+   )
+
+cerrarPrestamosSaldados: |
+  UPDATE loan l
+     SET status = 'PAID_OFF'
+   WHERE l.status = 'ACTIVE'
+     AND NOT EXISTS (
+       SELECT 1
+         FROM loan_installment li
+        WHERE li.loan_id = l.id AND li.status = 'PENDING'
+     )
+
+listarRecibos: |
+  SELECT rec.id,
+         rec.run_id AS "runId",
+         pr.run_number AS "runNumber",
+         pr.period_id AS "periodId",
+         pp.frequency,
+         pp.period_start::text AS "periodStart",
+         pp.period_end::text AS "periodEnd",
+         pp.pay_date::text AS "payDate",
+         pp.status AS "periodStatus",
+         pr.exchange_rate::float8 AS "exchangeRate",
+         rec.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         rec.currency,
+         rec.total_earnings::float8 AS "totalEarnings",
+         rec.total_deductions::float8 AS "totalDeductions",
+         rec.net_pay::float8 AS "netPay",
+         rec.employer_cost::float8 AS "employerCost",
+         rec.paid_at AS "paidAt"
+    FROM payroll_receipt rec
+    JOIN payroll_run pr ON pr.id = rec.run_id
+    JOIN payroll_period pp ON pp.id = pr.period_id
+    JOIN employee e ON e.id = rec.employee_id
+   WHERE ($1::bigint IS NULL OR pp.company_id = $1)
+     AND ($2::bigint IS NULL OR pr.period_id = $2)
+     AND ($3::bigint IS NULL OR rec.run_id = $3)
+     AND ($4::bigint IS NULL OR rec.employee_id = $4)
+     AND (
+       $3::bigint IS NOT NULL
+       OR pr.id = (
+         SELECT pr2.id
+           FROM payroll_run pr2
+          WHERE pr2.period_id = pp.id
+          ORDER BY pr2.run_number DESC
+          LIMIT 1
+       )
+     )
+   ORDER BY pp.period_start DESC, pr.run_number DESC, e.id
+
+getReciboById: |
+  SELECT rec.id,
+         rec.run_id AS "runId",
+         pr.run_number AS "runNumber",
+         pr.period_id AS "periodId",
+         pp.company_id AS "companyId",
+         pp.frequency,
+         pp.period_start::text AS "periodStart",
+         pp.period_end::text AS "periodEnd",
+         pp.pay_date::text AS "payDate",
+         pp.status AS "periodStatus",
+         pr.exchange_rate::float8 AS "exchangeRate",
+         rec.employee_id AS "employeeId",
+         e.employee_code AS "employeeCode",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.national_id AS "nationalId",
+         rec.currency,
+         rec.total_earnings::float8 AS "totalEarnings",
+         rec.total_deductions::float8 AS "totalDeductions",
+         rec.net_pay::float8 AS "netPay",
+         rec.employer_cost::float8 AS "employerCost",
+         rec.bank_account_id AS "bankAccountId",
+         ba.bank_name AS "bankName",
+         ba.account_no AS "accountNo",
+         rec.paid_at AS "paidAt"
+    FROM payroll_receipt rec
+    JOIN payroll_run pr ON pr.id = rec.run_id
+    JOIN payroll_period pp ON pp.id = pr.period_id
+    JOIN employee e ON e.id = rec.employee_id
+    LEFT JOIN employee_bank_account ba ON ba.id = rec.bank_account_id
+   WHERE rec.id = $1
+
+listarLineasRecibo: |
+  SELECT prl.id,
+         prl.receipt_id AS "receiptId",
+         prl.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName",
+         c.kind,
+         c.category,
+         c.is_salary AS "isSalary",
+         prl.description,
+         prl.quantity::float8 AS quantity,
+         prl.base_amount::float8 AS "baseAmount",
+         prl.rate::float8 AS rate,
+         prl.amount::float8 AS amount,
+         prl.loan_installment_id AS "loanInstallmentId",
+         prl.employee_concept_id AS "employeeConceptId",
+         prl.overtime_entry_id AS "overtimeEntryId"
+    FROM payroll_receipt_line prl
+    JOIN concept c ON c.id = prl.concept_id
+   WHERE prl.receipt_id = $1
+   ORDER BY
+     CASE c.kind
+       WHEN 'EARNING' THEN 1
+       WHEN 'DEDUCTION' THEN 2
+       ELSE 3
+     END,
+     prl.id
+
+getRecibosNegativosCorrida: |
+  SELECT rec.id,
+         rec.employee_id AS "employeeId",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         rec.net_pay::float8 AS "netPay"
+    FROM payroll_receipt rec
+    JOIN employee e ON e.id = rec.employee_id
+   WHERE rec.run_id = $1
+     AND rec.net_pay < 0
+   ORDER BY rec.id
+
+resumenDashboardAdmin: |
+  SELECT
+    (SELECT COUNT(*)::int FROM employee WHERE status = 'ACTIVE' AND ($1::bigint IS NULL OR company_id = $1)) AS "activeEmployees",
+    (SELECT COUNT(*)::int FROM payroll_period WHERE status IN ('OPEN', 'CALCULATED', 'APPROVED') AND ($1::bigint IS NULL OR company_id = $1)) AS "openPeriods",
+    (SELECT COUNT(*)::int FROM loan l JOIN employee e ON e.id = l.employee_id WHERE l.status = 'ACTIVE' AND ($1::bigint IS NULL OR e.company_id = $1)) AS "activeLoans",
+    (SELECT COUNT(*)::int FROM overtime_entry oe JOIN employee e ON e.id = oe.employee_id WHERE oe.approved_at IS NULL AND ($1::bigint IS NULL OR e.company_id = $1)) AS "pendingOvertime",
+    (SELECT rate::float8 FROM exchange_rate WHERE from_ccy = 'USD' AND to_ccy = 'VES' ORDER BY rate_date DESC, id DESC LIMIT 1) AS "latestBcvRate"
+
+resumenUltimaCorridaAdmin: |
+  SELECT pr.id AS "runId",
+         pp.id AS "periodId",
+         pp.company_id AS "companyId",
+         pp.frequency,
+         pp.period_start::text AS "periodStart",
+         pp.period_end::text AS "periodEnd",
+         pp.status AS "periodStatus",
+         pr.exchange_rate::float8 AS "exchangeRate",
+         COUNT(rec.id)::int AS "receiptsCount",
+         COALESCE(SUM(rec.net_pay), 0)::float8 AS "totalNetUsd"
+    FROM payroll_run pr
+    JOIN payroll_period pp ON pp.id = pr.period_id
+    LEFT JOIN payroll_receipt rec ON rec.run_id = pr.id
+   WHERE ($1::bigint IS NULL OR pp.company_id = $1)
+   GROUP BY pr.id, pp.id
+   ORDER BY pr.created_at DESC, pr.id DESC
+   LIMIT 1
+
+resumenDashboardEmpleado: |
+  SELECT
+    (SELECT COUNT(*)::int
+       FROM payroll_receipt rec
+       JOIN payroll_run pr ON pr.id = rec.run_id
+      WHERE rec.employee_id = $1
+        AND pr.id = (
+          SELECT pr2.id
+            FROM payroll_run pr2
+           WHERE pr2.period_id = pr.period_id
+           ORDER BY pr2.run_number DESC
+           LIMIT 1
+        )) AS "receiptsCount",
+    (SELECT COUNT(*)::int FROM loan WHERE employee_id = $1 AND status = 'ACTIVE') AS "activeLoans",
+    (SELECT COALESCE(SUM(li.amount), 0)::float8
+       FROM loan_installment li
+       JOIN loan l ON l.id = li.loan_id
+      WHERE l.employee_id = $1 AND l.status = 'ACTIVE' AND li.status = 'PENDING') AS "pendingLoanUsd",
+    (SELECT rate::float8 FROM exchange_rate WHERE from_ccy = 'USD' AND to_ccy = 'VES' ORDER BY rate_date DESC, id DESC LIMIT 1) AS "latestBcvRate"

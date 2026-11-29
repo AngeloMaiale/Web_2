@@ -27,6 +27,8 @@ CREATE TABLE user_profile (
     active       boolean NOT NULL DEFAULT true
 );
 CREATE INDEX ix_user_profile_user ON user_profile(user_id);
+CREATE UNIQUE INDEX uq_user_profile_role_company
+    ON user_profile (user_id, role_id, COALESCE(company_id, 0));
 
 INSERT INTO role (code, name) VALUES
   ('ADMIN', 'Administrador'),

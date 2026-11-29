@@ -1,6 +1,7 @@
 'use strict';
 const express = require('express');
 const auth = require('./AuthService');
+const users = require('./UserRepository');
 const jwtSession = require('./JwtSession');
 const security = require('../seguridad/Security');
 const logger = require('../../core/Logger');
@@ -8,8 +9,10 @@ const { ValidationError, AuthError, ForbiddenError, okResponse, translateError }
 
 const router = express.Router();
 
+// Inicia sesión validando credenciales y devolviendo JWT + opciones autorizadas
 router.post('/login', async (req, res) => {
   try {
+    await security.ensureLoaded();
     const { username, password } = req.body || {};
     const userData = await auth.authenticate(username, password);
     const { token, session } = jwtSession.createToken(userData);
@@ -45,35 +48,57 @@ router.post('/login', async (req, res) => {
   }
 });
 
-router.get('/session', (req, res) => {
-  const session = jwtSession.getSession(req);
-  if (!session) {
-    return res.json({ ok: true, code: 'OK', active: false, data: null });
-  }
+// Consulta la sesión JWT vigente y sus opciones de menú
+router.get('/session', async (req, res) => {
+  try {
+    const session = req.sessionUser;
+    if (!session) {
+      return res.json({ ok: true, code: 'OK', active: false, data: null });
+    }
 
-  const profilesForOptions = session.activeProfile ? [session.activeProfile] : session.profiles;
-  const allowedOptions = security.getAllowedOptions(profilesForOptions);
-  res.json({
-    ok: true,
-    code: 'OK',
-    active: true,
-    data: { session, allowedOptions },
-  });
+    await security.ensureLoaded();
+    const profilesForOptions = session.activeProfile ? [session.activeProfile] : session.profiles;
+    const allowedOptions = security.getAllowedOptions(profilesForOptions);
+    res.json({
+      ok: true,
+      code: 'OK',
+      active: true,
+      data: { session, allowedOptions },
+    });
+  } catch (err) {
+    const { status, body } = translateError(err);
+    res.status(status).json(body);
+  }
 });
 
-router.post('/switch-profile', (req, res) => {
+// Cambia el perfil activo revalidando estado y perfiles vigentes en BD
+router.post('/switch-profile', async (req, res) => {
   try {
-    const current = jwtSession.getSession(req);
+    const current = req.sessionUser;
     if (!current) {
       throw new AuthError('Debe iniciar sesión');
     }
 
-    const { role } = req.body || {};
-    if (typeof role !== 'string' || !role.trim()) {
-      throw new ValidationError('El código de perfil (role) es obligatorio');
+    const { role, profileId } = req.body || {};
+    const hasRole = typeof role === 'string' && role.trim().length > 0;
+    const parsedProfileId = profileId !== undefined && profileId !== null && profileId !== ''
+      ? Number(profileId)
+      : null;
+
+    if (!hasRole && (!Number.isInteger(parsedProfileId) || parsedProfileId <= 0)) {
+      throw new ValidationError('Debe indicar role o profileId válido para cambiar de perfil');
     }
 
-    const switched = jwtSession.switchProfile(req, role.trim());
+    await security.ensureLoaded();
+    const dbUser = await users.findById(current.userId);
+    if (!dbUser || !dbUser.active) {
+      jwtSession.revoke(req, current);
+      throw new AuthError('El usuario se encuentra inactivo');
+    }
+
+    const freshProfiles = await users.getProfiles(current.userId);
+    const selector = parsedProfileId ? { profileId: parsedProfileId } : { role: role.trim() };
+    const switched = jwtSession.switchProfile(req, selector, freshProfiles, current);
     if (!switched || switched.error) {
       throw new ForbiddenError(switched?.error || 'No tiene acceso a ese perfil');
     }
@@ -95,9 +120,10 @@ router.post('/switch-profile', (req, res) => {
   }
 });
 
+// Cierra la sesión actual revocando el jti del JWT
 router.post('/logout', (req, res) => {
-  const session = jwtSession.getSession(req);
-  const revoked = jwtSession.revoke(req);
+  const session = req.sessionUser;
+  const revoked = jwtSession.revoke(req, session);
   if (session) {
     logger.security('Cierre de sesión (JWT revocado)', {
       userId: session.userId,

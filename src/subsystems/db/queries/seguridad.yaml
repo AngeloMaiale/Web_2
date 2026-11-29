@@ -134,8 +134,8 @@ createUser: |
 
 updateUser: |
   UPDATE app_user
-     SET email = COALESCE($2, email),
-         active = COALESCE($3, active)
+     SET email = $2,
+         active = $3
    WHERE id = $1
   RETURNING id, username, email, active, created_at AS "createdAt"
 

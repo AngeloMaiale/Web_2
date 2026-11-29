@@ -1,4 +1,6 @@
 node_modules
 .git
-.claude
-docs
+.env
+logs
+certs
+my-context

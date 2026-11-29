@@ -2,25 +2,34 @@
 const db = require('../../db/DBComponent');
 const { hash } = require('../../auth/PasswordHasher');
 const auditLogger = require('../../../core/AuditLogger');
-const { ValidationError, NotFoundError } = require('../../../core/Errors');
+const { assertFound, ValidationError } = require('../../../core/Errors');
+const {
+  requireObject,
+  requireText,
+  requirePositiveInt,
+  optionalPositiveInt,
+  requireBoolean,
+  optionalBoolean,
+  optionalEmail,
+} = require('../../../core/Validator');
 
+// Gestiona usuarios del sistema, sus perfiles y credenciales (tx 70-74)
 class Usuario {
-  async listar(_filtros = {}, _context = {}) {
+  // Lista usuarios junto con sus perfiles asignados
+  async listar(_dto = {}, _context = {}) {
     return db.exe('listUsers', []);
   }
 
+  // Crea un nuevo usuario hasheando la contraseña con bcryptjs
   async crear(dto = {}, context = {}) {
-    const username = typeof dto.username === 'string' ? dto.username.trim() : '';
-    const password = typeof dto.password === 'string' ? dto.password : '';
-    const email = typeof dto.email === 'string' ? dto.email.trim() : null;
-    const active = dto.active !== undefined ? Boolean(dto.active) : true;
-
-    if (!username || username.length < 3 || username.length > 100) {
-      throw new ValidationError('El usuario debe tener entre 3 y 100 caracteres');
-    }
-    if (!password || password.length < 6 || password.length > 200) {
+    const data = requireObject(dto);
+    const username = requireText(data.username, 'El usuario', { min: 3, max: 100 });
+    const password = typeof data.password === 'string' ? data.password : '';
+    if (password.length < 6 || password.length > 200) {
       throw new ValidationError('La contraseña debe tener entre 6 y 200 caracteres');
     }
+    const email = optionalEmail(data.email, 'Correo');
+    const active = optionalBoolean(data.active, 'active') ?? true;
 
     const passwordHash = await hash(password);
     const rows = await db.exe('createUser', [username, passwordHash, email, active]);
@@ -37,18 +46,14 @@ class Usuario {
     return created;
   }
 
-  async actualizar(id, dto = {}, context = {}) {
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      throw new ValidationError('ID de usuario inválido');
-    }
+  // Actualiza correo y/o estado activo de un usuario existente
+  async actualizar(dto = {}, context = {}) {
+    const data = requireObject(dto);
+    const userId = requirePositiveInt(data.id ?? data.userId, 'ID de usuario');
+    const prev = assertFound(await db.exe('getUserById', [userId]), `Usuario ${userId} no encontrado`);
 
-    const prevRows = await db.exe('getUserById', [userId]);
-    const prev = prevRows[0];
-    if (!prev) throw new NotFoundError(`Usuario ${userId} no encontrado`);
-
-    const email = dto.email !== undefined ? (dto.email ? String(dto.email).trim() : null) : null;
-    const active = dto.active !== undefined ? Boolean(dto.active) : null;
+    const email = data.email !== undefined ? optionalEmail(data.email, 'Correo') : prev.email;
+    const active = data.active !== undefined ? requireBoolean(data.active, 'active') : prev.active;
 
     const rows = await db.exe('updateUser', [userId, email, active]);
     const updated = rows[0];
@@ -65,22 +70,23 @@ class Usuario {
     return updated;
   }
 
-  async asignarPerfil(userId, roleId, displayName, employeeId = null, companyId = 1, context = {}) {
-    const uId = Number(userId);
-    const rId = Number(roleId);
-    const name = typeof displayName === 'string' ? displayName.trim() : '';
+  // Asigna un perfil (rol y vínculo opcional a empresa/empleado) a un usuario
+  async asignarPerfil(dto = {}, context = {}) {
+    const data = requireObject(dto);
+    const userId = requirePositiveInt(data.userId, 'userId');
+    const roleId = requirePositiveInt(data.roleId, 'roleId');
+    const displayName = requireText(data.displayName, 'displayName', { min: 2, max: 120 });
+    const employeeId = optionalPositiveInt(data.employeeId, 'employeeId');
+    const companyId = optionalPositiveInt(data.companyId, 'companyId') ?? 1;
 
-    if (!Number.isInteger(uId) || uId <= 0 || !Number.isInteger(rId) || rId <= 0) {
-      throw new ValidationError('userId y roleId deben ser enteros positivos');
+    assertFound(await db.exe('getUserById', [userId]), `Usuario ${userId} no encontrado`);
+    assertFound(await db.exe('getRoleById', [roleId]), `Rol ${roleId} no encontrado`);
+    assertFound(await db.exe('getEmpresaById', [companyId]), `Empresa ${companyId} no encontrada`);
+    if (employeeId) {
+      assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
     }
-    if (!name) {
-      throw new ValidationError('displayName es obligatorio');
-    }
 
-    const empId = employeeId !== null && employeeId !== undefined && employeeId !== '' ? Number(employeeId) : null;
-    const compId = companyId !== null && companyId !== undefined && companyId !== '' ? Number(companyId) : 1;
-
-    const rows = await db.exe('assignUserProfile', [uId, rId, name, compId, empId]);
+    const rows = await db.exe('assignUserProfile', [userId, roleId, displayName, companyId, employeeId]);
     const assigned = rows[0];
 
     await auditLogger.log({
@@ -94,24 +100,25 @@ class Usuario {
     return assigned;
   }
 
-  async cambiarPassword(userId, newPassword, context = {}) {
-    const uId = Number(userId);
-    if (!Number.isInteger(uId) || uId <= 0) {
-      throw new ValidationError('ID de usuario inválido');
-    }
-    if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 200) {
+  // Cambia la contraseña de un usuario existente
+  async cambiarPassword(dto = {}, context = {}) {
+    const data = requireObject(dto);
+    const userId = requirePositiveInt(data.userId ?? data.id, 'ID de usuario');
+    const newPassword = typeof (data.newPassword ?? data.password) === 'string'
+      ? (data.newPassword ?? data.password)
+      : '';
+    if (newPassword.length < 6 || newPassword.length > 200) {
       throw new ValidationError('La nueva contraseña debe tener entre 6 y 200 caracteres');
     }
 
-    const prevRows = await db.exe('getUserById', [uId]);
-    if (!prevRows[0]) throw new NotFoundError(`Usuario ${uId} no encontrado`);
+    assertFound(await db.exe('getUserById', [userId]), `Usuario ${userId} no encontrado`);
 
     const passwordHash = await hash(newPassword);
-    const rows = await db.exe('updateUserPassword', [uId, passwordHash]);
+    const rows = await db.exe('updateUserPassword', [userId, passwordHash]);
 
     await auditLogger.log({
       tableName: 'app_user',
-      rowId: uId,
+      rowId: userId,
       action: 'UPDATE',
       oldData: { passwordChanged: false },
       newData: { passwordChanged: true },
