@@ -79,3 +79,551 @@ crearCargo: |
   RETURNING id,
             company_id AS "companyId",
             name
+
+# --- Empleados y Términos Laborales (tx 10-17) ---
+
+listarEmpleados: |
+  SELECT e.id,
+         e.company_id AS "companyId",
+         e.employee_code AS "employeeCode",
+         e.national_id AS "nationalId",
+         e.rif,
+         e.ivss_no AS "ivssNo",
+         e.first_name AS "firstName",
+         e.last_name AS "lastName",
+         e.birth_date::text AS "birthDate",
+         e.email,
+         e.phone,
+         e.hire_date::text AS "hireDate",
+         e.termination_date::text AS "terminationDate",
+         e.status,
+         e.created_at AS "createdAt",
+         t.id AS "termsId",
+         t.department_id AS "departmentId",
+         d.name AS "departmentName",
+         t.position_id AS "positionId",
+         p.name AS "positionName",
+         t.salary_type AS "salaryType",
+         t.salary_amount::float8 AS "salaryAmount",
+         t.currency,
+         t.pay_frequency AS "payFrequency",
+         t.shift,
+         t.weekly_hours::float8 AS "weeklyHours",
+         t.daily_hours::float8 AS "dailyHours",
+         t.effective_from::text AS "termsEffectiveFrom",
+         t.effective_to::text AS "termsEffectiveTo",
+         islr.percentage::float8 AS "islrPercentage"
+    FROM employee e
+    LEFT JOIN LATERAL (
+      SELECT et.*
+        FROM employment_terms et
+       WHERE et.employee_id = e.id
+       ORDER BY (et.effective_to IS NULL) DESC, et.effective_from DESC, et.id DESC
+       LIMIT 1
+    ) t ON true
+    LEFT JOIN department d ON d.id = t.department_id
+    LEFT JOIN job_position p ON p.id = t.position_id
+    LEFT JOIN LATERAL (
+      SELECT w.percentage
+        FROM employee_islr_withholding w
+       WHERE w.employee_id = e.id
+       ORDER BY (w.effective_to IS NULL) DESC, w.effective_from DESC, w.id DESC
+       LIMIT 1
+    ) islr ON true
+   WHERE ($1::bigint IS NULL OR e.company_id = $1)
+     AND ($2::text IS NULL OR e.status::text = $2)
+     AND ($3::bigint IS NULL OR t.department_id = $3)
+     AND ($4::text IS NULL OR t.pay_frequency::text = $4)
+     AND ($5::text IS NULL OR t.salary_type::text = $5)
+     AND (
+       $6::text IS NULL
+       OR lower(e.first_name || ' ' || e.last_name) LIKE '%' || lower($6) || '%'
+       OR lower(e.national_id) LIKE '%' || lower($6) || '%'
+       OR lower(e.employee_code) LIKE '%' || lower($6) || '%'
+     )
+   ORDER BY e.id
+
+getEmpleadoById: |
+  SELECT id,
+         company_id AS "companyId",
+         employee_code AS "employeeCode",
+         national_id AS "nationalId",
+         rif,
+         ivss_no AS "ivssNo",
+         first_name AS "firstName",
+         last_name AS "lastName",
+         birth_date::text AS "birthDate",
+         email,
+         phone,
+         hire_date::text AS "hireDate",
+         termination_date::text AS "terminationDate",
+         status,
+         created_at AS "createdAt"
+    FROM employee
+   WHERE id = $1
+
+getCuentaBancariaPrimaria: |
+  SELECT id,
+         employee_id AS "employeeId",
+         bank_name AS "bankName",
+         account_no AS "accountNo",
+         account_type AS "accountType",
+         currency,
+         is_primary AS "isPrimary"
+    FROM employee_bank_account
+   WHERE employee_id = $1 AND is_primary = true
+   LIMIT 1
+
+crearEmpleado: |
+  INSERT INTO employee (
+    company_id, employee_code, national_id, rif, ivss_no,
+    first_name, last_name, birth_date, email, phone,
+    hire_date, termination_date, status
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+  RETURNING id,
+            company_id AS "companyId",
+            employee_code AS "employeeCode",
+            national_id AS "nationalId",
+            rif,
+            ivss_no AS "ivssNo",
+            first_name AS "firstName",
+            last_name AS "lastName",
+            birth_date::text AS "birthDate",
+            email,
+            phone,
+            hire_date::text AS "hireDate",
+            termination_date::text AS "terminationDate",
+            status,
+            created_at AS "createdAt"
+
+actualizarEmpleado: |
+  UPDATE employee
+     SET employee_code = $2,
+         national_id = $3,
+         rif = $4,
+         ivss_no = $5,
+         first_name = $6,
+         last_name = $7,
+         birth_date = $8,
+         email = $9,
+         phone = $10,
+         hire_date = $11,
+         termination_date = $12,
+         status = $13
+   WHERE id = $1
+  RETURNING id,
+            company_id AS "companyId",
+            employee_code AS "employeeCode",
+            national_id AS "nationalId",
+            rif,
+            ivss_no AS "ivssNo",
+            first_name AS "firstName",
+            last_name AS "lastName",
+            birth_date::text AS "birthDate",
+            email,
+            phone,
+            hire_date::text AS "hireDate",
+            termination_date::text AS "terminationDate",
+            status,
+            created_at AS "createdAt"
+
+cambiarEstadoEmpleado: |
+  UPDATE employee
+     SET status = $2,
+         termination_date = $3
+   WHERE id = $1
+  RETURNING id,
+            company_id AS "companyId",
+            employee_code AS "employeeCode",
+            national_id AS "nationalId",
+            first_name AS "firstName",
+            last_name AS "lastName",
+            hire_date::text AS "hireDate",
+            termination_date::text AS "terminationDate",
+            status
+
+desactivarCuentaPrimaria: |
+  UPDATE employee_bank_account
+     SET is_primary = false
+   WHERE employee_id = $1 AND is_primary = true
+
+crearCuentaBancaria: |
+  INSERT INTO employee_bank_account (employee_id, bank_name, account_no, account_type, currency, is_primary)
+  VALUES ($1, $2, $3, $4, $5, true)
+  RETURNING id,
+            employee_id AS "employeeId",
+            bank_name AS "bankName",
+            account_no AS "accountNo",
+            account_type AS "accountType",
+            currency,
+            is_primary AS "isPrimary"
+
+getDepartamentoById: |
+  SELECT id, company_id AS "companyId", name
+    FROM department
+   WHERE id = $1
+
+getCargoById: |
+  SELECT id, company_id AS "companyId", name
+    FROM job_position
+   WHERE id = $1
+
+listarTerminosEmpleado: |
+  SELECT et.id,
+         et.employee_id AS "employeeId",
+         et.department_id AS "departmentId",
+         d.name AS "departmentName",
+         et.position_id AS "positionId",
+         p.name AS "positionName",
+         et.salary_type AS "salaryType",
+         et.salary_amount::float8 AS "salaryAmount",
+         et.currency,
+         et.pay_frequency AS "payFrequency",
+         et.shift,
+         et.weekly_hours::float8 AS "weeklyHours",
+         et.daily_hours::float8 AS "dailyHours",
+         et.effective_from::text AS "effectiveFrom",
+         et.effective_to::text AS "effectiveTo"
+    FROM employment_terms et
+    LEFT JOIN department d ON d.id = et.department_id
+    LEFT JOIN job_position p ON p.id = et.position_id
+   WHERE et.employee_id = $1
+   ORDER BY et.effective_from DESC, et.id DESC
+
+cerrarTerminoAbierto: |
+  UPDATE employment_terms
+     SET effective_to = ($2::date - INTERVAL '1 day')::date
+   WHERE employee_id = $1
+     AND effective_to IS NULL
+     AND effective_from < $2::date
+  RETURNING id, effective_from::text AS "effectiveFrom", effective_to::text AS "effectiveTo"
+
+asignarTerminosEmpleado: |
+  INSERT INTO employment_terms (
+    employee_id, department_id, position_id,
+    salary_type, salary_amount, currency, pay_frequency,
+    shift, weekly_hours, daily_hours,
+    effective_from, effective_to
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+  RETURNING id,
+            employee_id AS "employeeId",
+            department_id AS "departmentId",
+            position_id AS "positionId",
+            salary_type AS "salaryType",
+            salary_amount::float8 AS "salaryAmount",
+            currency,
+            pay_frequency AS "payFrequency",
+            shift,
+            weekly_hours::float8 AS "weeklyHours",
+            daily_hours::float8 AS "dailyHours",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+listarISLRPorEmpleado: |
+  SELECT id,
+         employee_id AS "employeeId",
+         percentage::float8 AS percentage,
+         declared_on::text AS "declaredOn",
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM employee_islr_withholding
+   WHERE employee_id = $1
+   ORDER BY effective_from DESC, id DESC
+
+cerrarISLRAbierto: |
+  UPDATE employee_islr_withholding
+     SET effective_to = ($2::date - INTERVAL '1 day')::date
+   WHERE employee_id = $1
+     AND effective_to IS NULL
+     AND effective_from < $2::date
+  RETURNING id, effective_to::text AS "effectiveTo"
+
+guardarISLREmpleado: |
+  INSERT INTO employee_islr_withholding (
+    employee_id, percentage, declared_on, effective_from, effective_to
+  )
+  VALUES ($1, $2, $3, $4, $5)
+  RETURNING id,
+            employee_id AS "employeeId",
+            percentage::float8 AS percentage,
+            declared_on::text AS "declaredOn",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+# --- Conceptos, Reglas de Ley y Parámetros Legales (tx 20-29) ---
+
+listarConceptos: |
+  SELECT id,
+         code,
+         name,
+         kind,
+         category,
+         is_salary AS "isSalary",
+         legal_rule_code AS "legalRuleCode",
+         active
+    FROM concept
+   WHERE ($1::text IS NULL OR kind::text = $1)
+     AND ($2::text IS NULL OR category::text = $2)
+     AND ($3::boolean IS NULL OR active = $3)
+     AND ($4::boolean IS NULL OR is_salary = $4)
+   ORDER BY kind, id
+
+getConceptoById: |
+  SELECT id,
+         code,
+         name,
+         kind,
+         category,
+         is_salary AS "isSalary",
+         legal_rule_code AS "legalRuleCode",
+         active
+    FROM concept
+   WHERE id = $1
+
+crearConcepto: |
+  INSERT INTO concept (code, name, kind, category, is_salary, legal_rule_code, active)
+  VALUES ($1, $2, $3, $4, $5, $6, $7)
+  RETURNING id,
+            code,
+            name,
+            kind,
+            category,
+            is_salary AS "isSalary",
+            legal_rule_code AS "legalRuleCode",
+            active
+
+actualizarConcepto: |
+  UPDATE concept
+     SET code = $2,
+         name = $3,
+         kind = $4,
+         category = $5,
+         is_salary = $6,
+         legal_rule_code = $7,
+         active = $8
+   WHERE id = $1
+  RETURNING id,
+            code,
+            name,
+            kind,
+            category,
+            is_salary AS "isSalary",
+            legal_rule_code AS "legalRuleCode",
+            active
+
+listarReglasLey: |
+  SELECT id,
+         code,
+         name,
+         employee_rate::float8 AS "employeeRate",
+         employer_rate::float8 AS "employerRate",
+         base_kind AS "baseKind",
+         cap_in_min_wages::float8 AS "capInMinWages",
+         weekly_proration AS "weeklyProration",
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM legal_deduction_rule
+   WHERE ($1::boolean IS NULL OR NOT $1 OR (effective_from <= CURRENT_DATE AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)))
+   ORDER BY code, effective_from DESC
+
+getReglaLeyById: |
+  SELECT id,
+         code,
+         name,
+         employee_rate::float8 AS "employeeRate",
+         employer_rate::float8 AS "employerRate",
+         base_kind AS "baseKind",
+         cap_in_min_wages::float8 AS "capInMinWages",
+         weekly_proration AS "weeklyProration",
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM legal_deduction_rule
+   WHERE id = $1
+
+cerrarReglaLeyAbierta: |
+  UPDATE legal_deduction_rule
+     SET effective_to = ($2::date - INTERVAL '1 day')::date
+   WHERE code = $1
+     AND effective_to IS NULL
+     AND effective_from < $2::date
+
+actualizarReglaLey: |
+  UPDATE legal_deduction_rule
+     SET code = $2,
+         name = $3,
+         employee_rate = $4,
+         employer_rate = $5,
+         base_kind = $6,
+         cap_in_min_wages = $7,
+         weekly_proration = $8,
+         effective_from = $9,
+         effective_to = $10
+   WHERE id = $1
+  RETURNING id,
+            code,
+            name,
+            employee_rate::float8 AS "employeeRate",
+            employer_rate::float8 AS "employerRate",
+            base_kind AS "baseKind",
+            cap_in_min_wages::float8 AS "capInMinWages",
+            weekly_proration AS "weeklyProration",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+upsertReglaLey: |
+  INSERT INTO legal_deduction_rule (
+    code, name, employee_rate, employer_rate, base_kind,
+    cap_in_min_wages, weekly_proration, effective_from, effective_to
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+  ON CONFLICT (code, effective_from) DO UPDATE
+     SET name = EXCLUDED.name,
+         employee_rate = EXCLUDED.employee_rate,
+         employer_rate = EXCLUDED.employer_rate,
+         base_kind = EXCLUDED.base_kind,
+         cap_in_min_wages = EXCLUDED.cap_in_min_wages,
+         weekly_proration = EXCLUDED.weekly_proration,
+         effective_to = EXCLUDED.effective_to
+  RETURNING id,
+            code,
+            name,
+            employee_rate::float8 AS "employeeRate",
+            employer_rate::float8 AS "employerRate",
+            base_kind AS "baseKind",
+            cap_in_min_wages::float8 AS "capInMinWages",
+            weekly_proration AS "weeklyProration",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+listarConceptosPorEmpleado: |
+  SELECT ec.id,
+         ec.employee_id AS "employeeId",
+         ec.concept_id AS "conceptId",
+         c.code AS "conceptCode",
+         c.name AS "conceptName",
+         c.kind,
+         c.category,
+         c.is_salary AS "isSalary",
+         ec.mode,
+         ec.amount::float8 AS amount,
+         ec.percentage::float8 AS percentage,
+         ec.currency,
+         ec.applies_to::text[] AS "appliesTo",
+         ec.effective_from::text AS "effectiveFrom",
+         ec.effective_to::text AS "effectiveTo",
+         ec.notes
+    FROM employee_concept ec
+    JOIN concept c ON c.id = ec.concept_id
+   WHERE ec.employee_id = $1
+     AND ($2::boolean IS NULL OR NOT $2 OR (ec.effective_to IS NULL OR ec.effective_to >= CURRENT_DATE))
+   ORDER BY ec.effective_from DESC, ec.id DESC
+
+getAsignacionConceptoById: |
+  SELECT id,
+         employee_id AS "employeeId",
+         concept_id AS "conceptId",
+         mode,
+         amount::float8 AS amount,
+         percentage::float8 AS percentage,
+         currency,
+         applies_to::text[] AS "appliesTo",
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo",
+         notes
+    FROM employee_concept
+   WHERE id = $1
+
+asignarConceptoAEmpleado: |
+  INSERT INTO employee_concept (
+    employee_id, concept_id, mode, amount, percentage,
+    currency, applies_to, effective_from, effective_to, notes
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7::pay_frequency[], $8, $9, $10)
+  RETURNING id,
+            employee_id AS "employeeId",
+            concept_id AS "conceptId",
+            mode,
+            amount::float8 AS amount,
+            percentage::float8 AS percentage,
+            currency,
+            applies_to::text[] AS "appliesTo",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo",
+            notes
+
+desactivarAsignacionConcepto: |
+  UPDATE employee_concept
+     SET effective_to = $2
+   WHERE id = $1
+  RETURNING id,
+            employee_id AS "employeeId",
+            concept_id AS "conceptId",
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+listarParametrosLegales: |
+  SELECT id,
+         code,
+         description,
+         value::float8 AS value,
+         currency,
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM statutory_parameter
+   WHERE ($1::boolean IS NULL OR NOT $1 OR (effective_from <= CURRENT_DATE AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)))
+   ORDER BY code, effective_from DESC
+
+getParametroLegalById: |
+  SELECT id,
+         code,
+         description,
+         value::float8 AS value,
+         currency,
+         effective_from::text AS "effectiveFrom",
+         effective_to::text AS "effectiveTo"
+    FROM statutory_parameter
+   WHERE id = $1
+
+cerrarParametroLegalAbierto: |
+  UPDATE statutory_parameter
+     SET effective_to = ($2::date - INTERVAL '1 day')::date
+   WHERE code = $1
+     AND effective_to IS NULL
+     AND effective_from < $2::date
+
+actualizarParametroLegal: |
+  UPDATE statutory_parameter
+     SET code = $2,
+         description = $3,
+         value = $4,
+         currency = $5,
+         effective_from = $6,
+         effective_to = $7
+   WHERE id = $1
+  RETURNING id,
+            code,
+            description,
+            value::float8 AS value,
+            currency,
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"
+
+upsertParametroLegal: |
+  INSERT INTO statutory_parameter (
+    code, description, value, currency, effective_from, effective_to
+  )
+  VALUES ($1, $2, $3, $4, $5, $6)
+  ON CONFLICT (code, effective_from) DO UPDATE
+     SET description = EXCLUDED.description,
+         value = EXCLUDED.value,
+         currency = EXCLUDED.currency,
+         effective_to = EXCLUDED.effective_to
+  RETURNING id,
+            code,
+            description,
+            value::float8 AS value,
+            currency,
+            effective_from::text AS "effectiveFrom",
+            effective_to::text AS "effectiveTo"

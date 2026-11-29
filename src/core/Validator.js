@@ -118,6 +118,34 @@ function optionalEnum(value, allowedValues, label) {
   return requireEnum(value, allowedValues, label);
 }
 
+// Valida un booleano obligatorio
+function requireBoolean(value, label) {
+  if (typeof value !== 'boolean') {
+    throw new ValidationError(`${label} debe ser booleano (true o false)`);
+  }
+  return value;
+}
+
+// Valida un booleano opcional retornando null si se omite
+function optionalBoolean(value, label) {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  return requireBoolean(value, label);
+}
+
+// Valida un arreglo opcional de valores enum sin duplicados
+function optionalEnumArray(value, allowedValues, label) {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ValidationError(`${label} debe ser un arreglo no vacío`);
+  }
+  const clean = value.map((item) => requireEnum(item, allowedValues, label));
+  return [...new Set(clean)];
+}
+
 // Valida una fecha calendario real en formato YYYY-MM-DD
 function requireIsoDate(value, label) {
   if (typeof value !== 'string') {
@@ -217,8 +245,18 @@ function validateLotttSchedule(shift, weeklyHours, dailyHours) {
   }
 }
 
+// Retorna la fecha local actual en formato YYYY-MM-DD
+function todayIsoDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 module.exports = {
   unwrapDto,
+  todayIsoDate,
   requireObject,
   requireText,
   optionalText,
@@ -228,6 +266,9 @@ module.exports = {
   optionalNumber,
   requireEnum,
   optionalEnum,
+  requireBoolean,
+  optionalBoolean,
+  optionalEnumArray,
   requireIsoDate,
   optionalIsoDate,
   assertDateRange,
