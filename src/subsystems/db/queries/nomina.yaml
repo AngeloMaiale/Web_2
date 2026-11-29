@@ -1,11 +1,81 @@
-# Sentencias SQL del subsistema de nómina (archivo propiedad de Integrante 2)
+# Sentencias SQL del subsistema de nómina (Integrante 2)
+
+# --- Organización (Empresa, Departamentos, Cargos) ---
 
 listarEmpresas: |
-  SELECT id, legal_name AS nombre, rif, ivss_employer_no AS "ivssEmployerNo", address
+  SELECT id,
+         legal_name AS nombre,
+         rif,
+         ivss_employer_no AS "ivssEmployerNo",
+         address,
+         created_at AS "createdAt"
     FROM company
    ORDER BY id
 
+getEmpresaById: |
+  SELECT id,
+         legal_name AS nombre,
+         rif,
+         ivss_employer_no AS "ivssEmployerNo",
+         address,
+         created_at AS "createdAt"
+    FROM company
+   WHERE id = $1
+
 crearEmpresa: |
-  INSERT INTO company (legal_name, rif)
+  INSERT INTO company (legal_name, rif, ivss_employer_no, address)
+  VALUES ($1, $2, $3, $4)
+  RETURNING id,
+            legal_name AS nombre,
+            rif,
+            ivss_employer_no AS "ivssEmployerNo",
+            address,
+            created_at AS "createdAt"
+
+actualizarEmpresa: |
+  UPDATE company
+     SET legal_name = $2,
+         rif = $3,
+         ivss_employer_no = $4,
+         address = $5
+   WHERE id = $1
+  RETURNING id,
+            legal_name AS nombre,
+            rif,
+            ivss_employer_no AS "ivssEmployerNo",
+            address,
+            created_at AS "createdAt"
+
+listarDepartamentos: |
+  SELECT d.id,
+         d.company_id AS "companyId",
+         c.legal_name AS "companyName",
+         d.name
+    FROM department d
+    JOIN company c ON c.id = d.company_id
+   WHERE ($1::bigint IS NULL OR d.company_id = $1)
+   ORDER BY d.company_id, d.name
+
+crearDepartamento: |
+  INSERT INTO department (company_id, name)
   VALUES ($1, $2)
-  RETURNING id, legal_name AS nombre, rif
+  RETURNING id,
+            company_id AS "companyId",
+            name
+
+listarCargos: |
+  SELECT p.id,
+         p.company_id AS "companyId",
+         c.legal_name AS "companyName",
+         p.name
+    FROM job_position p
+    JOIN company c ON c.id = p.company_id
+   WHERE ($1::bigint IS NULL OR p.company_id = $1)
+   ORDER BY p.company_id, p.name
+
+crearCargo: |
+  INSERT INTO job_position (company_id, name)
+  VALUES ($1, $2)
+  RETURNING id,
+            company_id AS "companyId",
+            name
