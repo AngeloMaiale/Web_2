@@ -75,97 +75,287 @@
   </section>
 
   <section id="app-view" class="view">
-    <header class="app-header">
-      <div class="header-left">
-        <img src="logo.jpg" alt="Logo del sistema de nómina" class="header-logo">
-        <div class="header-title-wrap">
-          <p class="header-kicker">Sistema de Gestión</p>
-          <h2>Nómina</h2>
-        </div>
-      </div>
-      <div class="header-right">
-        <div class="user-chip">
-          <span class="user-chip-label">Usuario activo</span>
-          <span id="user-display" class="user-name"></span>
-        </div>
-        <button id="logout-btn" class="btn-secondary" type="button">Cerrar sesión</button>
-      </div>
-    </header>
+    <div class="app-shell">
+      <aside class="app-sidebar">
+        <a class="sidebar-brand" href="#/dashboard" aria-label="Ir al inicio">
+          <img src="logo.jpg" alt="" class="sidebar-logo">
+          <span><strong>Nómina</strong><small>Gestión de personal</small></span>
+        </a>
+        <nav id="sidebar-nav" class="sidebar-nav" aria-label="Navegación principal"></nav>
+      </aside>
 
-    <main class="app-content">
-      <section class="welcome-card">
-        <div class="welcome-copy">
-          <p class="section-kicker">Panel principal</p>
-          <h3>Bienvenido, <span id="welcome-name"></span></h3>
-          <p>Consulta tus perfiles asignados, revisa la información de tu sesión y realiza operaciones disponibles desde un entorno claro y moderno.</p>
-        </div>
-        <div class="welcome-stats" aria-label="Resumen visual">
-          <div class="stat-card">
-            <span class="stat-label">Acceso</span>
-            <strong>Perfiles activos</strong>
+      <div class="app-workspace">
+        <header class="app-header">
+          <div class="header-page-title">
+            <p class="header-kicker">Sistema de Gestión</p>
+            <h1 id="page-title">Panel principal</h1>
           </div>
-          <div class="stat-card">
-            <span class="stat-label">Sesión</span>
-            <strong>Estado vigente</strong>
-          </div>
-          <div class="stat-card">
-            <span class="stat-label">Operaciones</span>
-            <strong>Herramientas listas</strong>
-          </div>
-        </div>
-      </section>
-
-      <div class="dashboard-grid">
-        <section class="panel profiles-panel">
-          <div class="panel-header">
-            <div>
-              <p class="section-kicker">Accesos</p>
-              <h3>Perfiles asignados a tu usuario</h3>
+          <div class="header-right">
+            <div class="user-chip">
+              <span class="user-chip-label">Usuario activo</span>
+              <span id="user-display" class="user-name"></span>
             </div>
+            <label id="profile-control" class="profile-control">
+              <span class="user-chip-label">Perfil activo</span>
+              <select id="profile-select" aria-label="Cambiar perfil"></select>
+            </label>
+            <span id="active-role" class="badge badge-role"></span>
+            <button id="logout-btn" class="btn-secondary" type="button">Cerrar sesión</button>
           </div>
-          <div id="profiles-container" class="profiles-grid"></div>
-        </section>
+        </header>
 
-        <aside class="side-stack">
-          <section class="session-info panel">
-            <div class="panel-header compact">
-              <div>
-                <p class="section-kicker">Sesión</p>
-                <h3>Información de sesión</h3>
+        <main class="app-content">
+          <section id="dashboard-view" class="route-view">
+            <section class="welcome-card">
+              <div class="welcome-copy">
+                <p class="section-kicker">Panel principal</p>
+                <h2>Bienvenido, <span id="welcome-name"></span></h2>
+                <p>Consulta tus perfiles, la información de sesión y las opciones autorizadas.</p>
               </div>
-            </div>
-            <div class="info-list">
-              <p><strong>ID de usuario:</strong> <span id="userid-display"></span></p>
-              <p><strong>Sesión válida hasta:</strong> <span id="expires-display"></span></p>
-            </div>
+              <div class="welcome-stats" aria-label="Resumen de sesión">
+                <div class="stat-card">
+                  <span class="stat-label">Usuario</span>
+                  <strong id="userid-display"></strong>
+                </div>
+                <div class="stat-card">
+                  <span class="stat-label">Perfil</span>
+                  <strong id="dashboard-role"></strong>
+                </div>
+                <div class="stat-card">
+                  <span class="stat-label">Sesión válida hasta</span>
+                  <strong id="expires-display"></strong>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel profiles-panel">
+              <div class="panel-header">
+                <div>
+                  <p class="section-kicker">Accesos</p>
+                  <h2>Perfiles asignados</h2>
+                </div>
+              </div>
+              <div id="profiles-container" class="profiles-grid"></div>
+            </section>
           </section>
 
-          <section class="session-info panel test-panel">
-            <div class="panel-header compact">
-              <div>
-                <p class="section-kicker">Operaciones</p>
-                <h3>Prueba de seguridad: nomina / Empresa</h3>
+          <section id="companies-view" class="route-view" hidden>
+            <section class="panel business-panel">
+              <div class="panel-header">
+                <div>
+                  <p class="section-kicker">Organización</p>
+                  <h2>Empresas</h2>
+                </div>
+                <button id="new-company-btn" class="btn-primary btn-compact" type="button">Nueva empresa</button>
               </div>
-            </div>
-            <button id="listar-btn" class="btn-secondary" type="button">Listar empresas</button>
-            <div class="form-grid">
-              <div class="input-group">
-                <label for="empresa-nombre">Nombre</label>
-                <input id="empresa-nombre" type="text" placeholder="Ej: Empresa Nueva C.A.">
+              <p id="companies-feedback" class="table-feedback" role="status"></p>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Nombre</th>
+                      <th scope="col">RIF</th>
+                    </tr>
+                  </thead>
+                  <tbody id="companies-table-body"></tbody>
+                </table>
               </div>
-              <div class="input-group">
-                <label for="empresa-rif">RIF</label>
-                <input id="empresa-rif" type="text" placeholder="Ej: J-12345678-9">
-              </div>
-            </div>
-            <button id="crear-btn" class="btn-secondary" type="button">Crear empresa</button>
-            <pre id="process-result"></pre>
+            </section>
           </section>
-        </aside>
+
+          <section id="employees-view" class="route-view" hidden>
+            <section class="panel business-panel">
+              <div class="panel-header">
+                <div>
+                  <p class="section-kicker">Gestión de personal</p>
+                  <h2>Empleados</h2>
+                </div>
+                <button id="new-employee-btn" class="btn-primary btn-compact" type="button">Nuevo empleado</button>
+              </div>
+              <p id="employees-feedback" class="table-feedback" role="status"></p>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Nombre completo</th>
+                      <th scope="col">Cédula</th>
+                      <th scope="col">Tipo de contrato</th>
+                      <th scope="col">Frecuencia</th>
+                      <th scope="col">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody id="employees-table-body"></tbody>
+                </table>
+              </div>
+            </section>
+          </section>
+
+          <section id="empty-view" class="route-view panel" hidden>
+            <p class="section-kicker">Módulo no disponible</p>
+            <h2>Esta vista todavía no está implementada.</h2>
+          </section>
+        </main>
       </div>
-    </main>
+    </div>
   </section>
 
+  <dialog id="company-modal" class="app-modal" aria-labelledby="modal-title">
+    <form id="company-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Organización</p>
+          <h2 id="modal-title">Nueva empresa</h2>
+        </div>
+        <button id="close-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="input-group">
+          <label for="company-name">Razón social</label>
+          <input id="company-name" name="legalName" type="text" minlength="2" maxlength="150" required autocomplete="organization">
+        </div>
+        <div class="input-group">
+          <label for="company-rif">RIF</label>
+          <input id="company-rif" name="rif" type="text" minlength="12" maxlength="12" pattern="[JVEGP]-[0-9]{8}-[0-9]" placeholder="J-12345678-9" title="Formato: J-12345678-9" required>
+        </div>
+        <div class="input-group">
+          <label for="company-ivss">N° patronal IVSS (opcional)</label>
+          <input id="company-ivss" name="ivssEmployerNo" type="text" minlength="2" maxlength="50">
+        </div>
+        <div class="input-group">
+          <label for="company-address">Dirección (opcional)</label>
+          <textarea id="company-address" name="address" rows="3" minlength="2" maxlength="300"></textarea>
+        </div>
+        <p id="modal-error" class="modal-error" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-company-btn" class="btn-primary btn-compact" type="submit">Guardar empresa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="employee-modal" class="app-modal employee-modal" aria-labelledby="employee-modal-title">
+    <form id="employee-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Gestión de personal</p>
+          <h2 id="employee-modal-title">Nuevo empleado</h2>
+        </div>
+        <button id="close-employee-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body employee-form-grid">
+        <div class="input-group">
+          <label for="employee-company">Empresa</label>
+          <select id="employee-company" name="companyId" required>
+            <option value="">Selecciona una empresa</option>
+          </select>
+          <small id="employee-company-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-code">Código de empleado</label>
+          <input id="employee-code" name="employeeCode" type="text" minlength="1" maxlength="40" required>
+          <small id="employee-code-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-first-name">Nombre</label>
+          <input id="employee-first-name" name="firstName" type="text" minlength="2" maxlength="100" required autocomplete="given-name">
+          <small id="employee-first-name-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-last-name">Apellido</label>
+          <input id="employee-last-name" name="lastName" type="text" minlength="2" maxlength="100" required autocomplete="family-name">
+          <small id="employee-last-name-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-national-id">Cédula</label>
+          <input id="employee-national-id" name="nationalId" type="text" pattern="[VE]-[0-9]{6,9}" maxlength="11" placeholder="V-12345678" title="Formato: V-12345678" required>
+          <small id="employee-national-id-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-rif">RIF (opcional)</label>
+          <input id="employee-rif" name="rif" type="text" pattern="[JVEGP]-[0-9]{8}-[0-9]" maxlength="12" placeholder="J-12345678-9" title="Formato: J-12345678-9">
+          <small id="employee-rif-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-ivss">N° IVSS (opcional)</label>
+          <input id="employee-ivss" name="ivssNo" type="text" minlength="2" maxlength="50">
+          <small id="employee-ivss-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-hire-date">Fecha de ingreso</label>
+          <input id="employee-hire-date" name="hireDate" type="date" required>
+          <small id="employee-hire-date-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-birth-date">Fecha de nacimiento (opcional)</label>
+          <input id="employee-birth-date" name="birthDate" type="date">
+          <small id="employee-birth-date-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-email">Correo (opcional)</label>
+          <input id="employee-email" name="email" type="email" maxlength="254" autocomplete="email">
+          <small id="employee-email-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-phone">Teléfono (opcional)</label>
+          <input id="employee-phone" name="phone" type="tel" minlength="7" maxlength="30" autocomplete="tel">
+          <small id="employee-phone-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-salary-type">Tipo de contrato</label>
+          <select id="employee-salary-type" name="salaryType" required>
+            <option value="FIXED">Fijo</option>
+            <option value="HOURLY">Por hora</option>
+          </select>
+          <small id="employee-salary-type-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-salary-amount">Monto salarial</label>
+          <input id="employee-salary-amount" name="salaryAmount" type="number" min="0.01" step="0.01" required>
+          <small id="employee-salary-amount-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-currency">Moneda</label>
+          <select id="employee-currency" name="currency" required>
+            <option value="VES">VES</option>
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+          </select>
+          <small id="employee-currency-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-pay-frequency">Frecuencia de pago</label>
+          <select id="employee-pay-frequency" name="payFrequency" required>
+            <option value="WEEKLY">Semanal</option>
+            <option value="BIWEEKLY">Quincenal</option>
+            <option value="MONTHLY">Mensual</option>
+          </select>
+          <small id="employee-pay-frequency-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-shift">Jornada</label>
+          <select id="employee-shift" name="shift" required>
+            <option value="DAY">Diurna</option>
+            <option value="NIGHT">Nocturna</option>
+            <option value="MIXED">Mixta</option>
+          </select>
+          <small id="employee-shift-error" class="field-error"></small>
+        </div>
+        <div class="input-group">
+          <label for="employee-effective-from">Vigencia de los términos</label>
+          <input id="employee-effective-from" name="effectiveFrom" type="date" required>
+          <small id="employee-effective-from-error" class="field-error"></small>
+        </div>
+        <p id="employee-modal-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-employee-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-employee-btn" class="btn-primary btn-compact" type="submit">Guardar empleado</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="app-toast" class="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>
 </html>
