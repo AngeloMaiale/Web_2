@@ -94,6 +94,12 @@ app.post('/api/toProcess', async (req, res) => {
     };
 
     const data = await security.executeMethod({ tx: txNum, params }, context);
+    logger.info('Transacción ejecutada', {
+      tx: txNum,
+      userId: session.userId,
+      username: session.username,
+      activeProfile: session.activeProfile?.role || null,
+    });
     res.json(okResponse(data));
   } catch (err) {
     const { status, body } = translateError(err);
@@ -105,6 +111,14 @@ app.post('/api/toProcess', async (req, res) => {
         error: err.message || String(err),
         causes: Array.isArray(err.errors) ? err.errors.map((e) => e.message || e.code) : undefined,
         stack: err.stack,
+      });
+    } else if (status !== 401 && status !== 403) {
+      logger.warn('Transacción rechazada en /api/toProcess', {
+        tx: req.body?.tx ?? null,
+        status,
+        code: body.code,
+        message: body.message,
+        username: req.sessionUser?.username || null,
       });
     }
     res.status(status).json(body);

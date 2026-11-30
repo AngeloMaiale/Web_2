@@ -115,6 +115,14 @@ class Asistencia {
     const emp = await this._requireEmpleadoActivo(employeeId);
     const workDate = requireIsoDate(data.workDate, 'Fecha de trabajo');
     assertDateRange(emp.hireDate, workDate, 'Fecha de ingreso', 'Fecha de trabajo');
+
+    const lockedRows = await db.exe('existePeriodoBloqueadoFecha', [emp.companyId, workDate]);
+    if (lockedRows[0]) {
+      throw new BusinessRuleError(
+        `No se pueden registrar horas extra del ${workDate} porque el período #${lockedRows[0].id} está ${lockedRows[0].status}`
+      );
+    }
+
     const overtimeTypeId = requirePositiveInt(data.overtimeTypeId, 'overtimeTypeId');
     const hours = requireNumber(data.hours, 'Horas extra', { min: 0.25, max: 12, allowZero: false });
 

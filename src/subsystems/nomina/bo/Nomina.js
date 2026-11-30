@@ -3,10 +3,11 @@ const db = require('../../db/DBComponent');
 const logger = require('../../../core/Logger');
 const auditLogger = require('../../../core/AuditLogger');
 const { assertFound, ConflictError, ForbiddenError, ValidationError, BusinessRuleError } = require('../../../core/Errors');
-const { fetchAndStoreOfficialRate, convertToUsd, convertUsdToVes } = require('../../../core/BcvRateService');
+const { fetchAndStoreOfficialRate, registerManualRate, convertToUsd, convertUsdToVes } = require('../../../core/BcvRateService');
 const { countMondays, calculateEmployeePayroll } = require('../calculators/PayrollCalculator');
 const {
   round2,
+  todayIsoDate,
   isEmployeeRole,
   requireOwnEmployeeId,
   requireObject,
@@ -18,6 +19,7 @@ const {
   optionalEnum,
   optionalBoolean,
   requireIsoDate,
+  optionalIsoDate,
   assertDateRange,
 } = require('../../../core/Validator');
 
@@ -492,9 +494,28 @@ class Nomina {
     return db.exe('listarTasasBCV', [fromCcy, limit]);
   }
 
-  // Sincroniza la tasa oficial vigente desde la API del BCV y actualiza BD solo si cambió
+  // Registra una tasa BCV manualmente (si se envía rate) o sincroniza desde la API oficial del BCV
   async registrarTasaBCV(dto = {}, context = {}) {
     const data = requireObject(dto);
+
+    if (data.rate !== undefined && data.rate !== null && data.rate !== '') {
+      const rate = requireNumber(data.rate, 'Tasa BCV', { min: 0.000001, allowZero: false });
+      const rateDate = optionalIsoDate(data.rateDate, 'Fecha de tasa') || todayIsoDate();
+      const fromCcy = optionalEnum(data.fromCcy, ['USD', 'EUR'], 'fromCcy') || 'USD';
+      const toCcy = optionalEnum(data.toCcy, ['VES'], 'toCcy') || 'VES';
+      const source = (optionalText(data.source, 'Fuente', { min: 2, max: 40 }) || 'BCV').toUpperCase();
+
+      const saved = await registerManualRate({ rateDate, fromCcy, toCcy, rate, source });
+      await auditLogger.log({
+        tableName: 'exchange_rate',
+        rowId: saved.record.id,
+        action: saved.action,
+        newData: saved.record,
+        actor: context.username || 'system',
+      });
+      return saved;
+    }
+
     const force = optionalBoolean(data.force, 'force') ?? true;
     const result = await fetchAndStoreOfficialRate(null, { force });
     await this._auditRateSync(result, context.username || 'system');

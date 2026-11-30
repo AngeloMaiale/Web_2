@@ -24,6 +24,11 @@ INSERT INTO statutory_parameter (code, description, value, currency, effective_f
   ('UT_VALUE',        'Unidad Tributaria referencial',              0.50, 'USD', '2026-01-01'),
   ('CESTATICKET_USD', 'Bono Cestaticket Socialista mensual',       40.00, 'USD', '2026-01-01');
 
+-- Tasa oficial BCV inicial (respaldo offline inmediato)
+INSERT INTO exchange_rate (rate_date, from_ccy, to_ccy, rate, source) VALUES
+  ('2026-11-16', 'USD', 'VES', 52.000000, 'BCV'),
+  ('2026-11-16', 'EUR', 'VES', 56.500000, 'BCV');
+
 -- Reglas de deducciones legales venezolanas (LOTTT / Parafiscales)
 INSERT INTO legal_deduction_rule (
   code, name, employee_rate, employer_rate, base_kind, cap_in_min_wages, weekly_proration, effective_from
@@ -71,7 +76,7 @@ INSERT INTO holiday (holiday_date, name) VALUES
   ('2026-07-24', 'Natalicio del Libertador'),
   ('2026-12-25', 'Navidad');
 
--- Empleados demo (salario fijo quincenal/mensual y por hora)
+-- Empleados demo (salario fijo quincenal/mensual y por hora quincenal/semanal)
 INSERT INTO employee (
   company_id, employee_code, national_id, rif, ivss_no,
   first_name, last_name, email, phone, hire_date, status
@@ -81,7 +86,8 @@ SELECT c.id, v.code, v.nat_id, v.rif, v.ivss, v.fname, v.lname, v.email, v.phone
   CROSS JOIN (VALUES
     ('EMP-001', 'V-20123456', 'V-20123456-1', 'IVSS-20123456', 'Carlos', 'Mendoza',  'carlos@demo.local', '04141002030', '2026-01-10'),
     ('EMP-002', 'V-24567890', 'V-24567890-2', 'IVSS-24567890', 'María',  'González', 'maria@demo.local',  '04142003040', '2026-02-01'),
-    ('EMP-003', 'V-27890123', NULL,            NULL,            'Luis',   'Ramírez',  'luis@demo.local',   '04123004050', '2026-03-15')
+    ('EMP-003', 'V-27890123', NULL,            NULL,            'Luis',   'Ramírez',  'luis@demo.local',   '04123004050', '2026-03-15'),
+    ('EMP-004', 'V-29456789', 'V-29456789-4', 'IVSS-29456789', 'Ana',    'Torres',   'ana@demo.local',    '04164005060', '2026-04-01')
   ) AS v(code, nat_id, rif, ivss, fname, lname, email, phone, hire_date)
  WHERE c.rif = 'J-00000000-0';
 
@@ -102,7 +108,8 @@ SELECT e.id, d.id, p.id, v.sal_type::salary_type, v.sal_amt, 'USD', v.freq::pay_
   FROM (VALUES
     ('EMP-001', 'Tecnología',     'Desarrollador Backend', 'FIXED',  450.00, 'BIWEEKLY', 'DAY',   40.0, 8.0),
     ('EMP-002', 'Administración', 'Analista de Nómina',    'FIXED',  600.00, 'MONTHLY',  'MIXED', 37.5, 7.5),
-    ('EMP-003', 'Operaciones',    'Operador Técnico',      'HOURLY',   4.50, 'BIWEEKLY', 'DAY',   40.0, 8.0)
+    ('EMP-003', 'Operaciones',    'Operador Técnico',      'HOURLY',   4.50, 'BIWEEKLY', 'DAY',   40.0, 8.0),
+    ('EMP-004', 'Operaciones',    'Operador Técnico',      'HOURLY',   5.00, 'WEEKLY',   'NIGHT', 35.0, 7.0)
   ) AS v(emp_code, dept_name, pos_name, sal_type, sal_amt, freq, shift, wh, dh)
   JOIN employee e ON e.employee_code = v.emp_code
   JOIN department d ON d.company_id = e.company_id AND d.name = v.dept_name

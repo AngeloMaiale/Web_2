@@ -1,5 +1,6 @@
 'use strict';
 const db = require('../subsystems/db/DBComponent');
+const logger = require('./Logger');
 const { AppError } = require('./Errors');
 const { round2, todayIsoDate } = require('./Validator');
 
@@ -26,7 +27,15 @@ function resetDailyRateCache() {
   };
 }
 
-// Obtiene la tasa BCV oficial consultando la API como máximo una vez por día
+// Recupera la última tasa oficial almacenada en BD como respaldo ante fallas de red/API
+async function loadLatestStoredRates(runner) {
+  const latestRows = await runner.exe('getUltimasTasasOficiales', []);
+  const latestUsd = latestRows.find((r) => r.fromCcy === 'USD') || null;
+  const latestEur = latestRows.find((r) => r.fromCcy === 'EUR') || null;
+  return { latestUsd, latestEur };
+}
+
+// Obtiene la tasa BCV oficial consultando la API como máximo una vez por día (con respaldo en BD si no hay red)
 async function fetchAndStoreOfficialRate(txDb = null, { force = false } = {}) {
   const runner = txDb && typeof txDb.exe === 'function' ? txDb : db;
   const today = todayIsoDate();
@@ -52,26 +61,75 @@ async function fetchAndStoreOfficialRate(txDb = null, { force = false } = {}) {
     }
   }
 
-  const url = process.env.BCV_API_URL || DEFAULT_BCV_URL;
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(8000),
-  });
+  let payload;
+  try {
+    const url = process.env.BCV_API_URL || DEFAULT_BCV_URL;
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
 
-  if (!response.ok) {
-    throw new AppError(`Error consultando API BCV (HTTP ${response.status})`, {
+    if (!response.ok) {
+      throw new AppError(`Error consultando API BCV (HTTP ${response.status})`, {
+        status: 502,
+        code: 'BCV_API_ERROR',
+      });
+    }
+
+    payload = await response.json();
+  } catch (apiErr) {
+    const { latestUsd, latestEur } = await loadLatestStoredRates(runner);
+    if (!force && latestUsd && latestUsd.rate > 0) {
+      logger.warn('API BCV no disponible; usando última tasa almacenada en BD', {
+        rateDate: latestUsd.rateDate,
+        usdToVes: latestUsd.rate,
+        reason: apiErr.message,
+      });
+      return {
+        checkedDate: today,
+        rateDate: latestUsd.rateDate,
+        usdToVes: latestUsd.rate,
+        eurToVes: latestEur ? latestEur.rate : null,
+        usdRecord: latestUsd,
+        eurRecord: latestEur,
+        changed: false,
+        usdAction: null,
+        eurAction: null,
+        source: 'DB_FALLBACK',
+      };
+    }
+    if (apiErr instanceof AppError) throw apiErr;
+    throw new AppError(`No se pudo consultar la API BCV (${apiErr.message}). Puede registrar la tasa manualmente vía tx 60.`, {
       status: 502,
       code: 'BCV_API_ERROR',
     });
   }
 
-  const payload = await response.json();
   const list = Array.isArray(payload) ? payload : [payload];
   const usdEntry = list.find((item) => item && item.moneda === 'USD') || list[0];
   const eurEntry = list.find((item) => item && item.moneda === 'EUR') || null;
 
   const usdToVes = Number(usdEntry?.promedio);
   if (!Number.isFinite(usdToVes) || usdToVes <= 0) {
+    const { latestUsd, latestEur } = await loadLatestStoredRates(runner);
+    if (!force && latestUsd && latestUsd.rate > 0) {
+      logger.warn('API BCV devolvió tasa inválida; usando última tasa almacenada en BD', {
+        rateDate: latestUsd.rateDate,
+        usdToVes: latestUsd.rate,
+      });
+      return {
+        checkedDate: today,
+        rateDate: latestUsd.rateDate,
+        usdToVes: latestUsd.rate,
+        eurToVes: latestEur ? latestEur.rate : null,
+        usdRecord: latestUsd,
+        eurRecord: latestEur,
+        changed: false,
+        usdAction: null,
+        eurAction: null,
+        source: 'DB_FALLBACK',
+      };
+    }
     throw new AppError('La API BCV no devolvió una tasa USD válida', {
       status: 502,
       code: 'BCV_API_ERROR',
@@ -84,9 +142,7 @@ async function fetchAndStoreOfficialRate(txDb = null, { force = false } = {}) {
   const rateDate = parseApiRateDate(usdEntry?.fechaActualizacion, today);
   const eurDate = parseApiRateDate(eurEntry?.fechaActualizacion, rateDate);
 
-  const latestRows = await runner.exe('getUltimasTasasOficiales', []);
-  const latestUsd = latestRows.find((r) => r.fromCcy === 'USD') || null;
-  const latestEur = latestRows.find((r) => r.fromCcy === 'EUR') || null;
+  const { latestUsd, latestEur } = await loadLatestStoredRates(runner);
 
   const usdUnchanged = Boolean(latestUsd && sameRate(latestUsd.rate, usdToVes));
   const eurUnchanged = !eurToVes || Boolean(latestEur && sameRate(latestEur.rate, eurToVes));
@@ -135,6 +191,41 @@ async function fetchAndStoreOfficialRate(txDb = null, { force = false } = {}) {
   };
 }
 
+// Registra manualmente una tasa BCV en exchange_rate y actualiza la caché diaria si corresponde
+async function registerManualRate({ rateDate, fromCcy = 'USD', toCcy = 'VES', rate, source = 'BCV' }, txDb = null) {
+  const runner = txDb && typeof txDb.exe === 'function' ? txDb : db;
+  const targetDate = rateDate || todayIsoDate();
+  const existingRows = await runner.exe('getTasasPorFecha', [targetDate]);
+  const prev = existingRows.find((r) => r.fromCcy === fromCcy && r.toCcy === toCcy) || null;
+
+  const saved = (await runner.exe('upsertTasaBCV', [targetDate, fromCcy, toCcy, rate, source]))[0];
+  const action = prev ? 'UPDATE' : 'INSERT';
+
+  if (targetDate === todayIsoDate() && toCcy === 'VES') {
+    const eurRecord = fromCcy === 'EUR' ? saved : (dailySyncState.checkedDate === targetDate ? dailySyncState.eurRecord : null);
+    const usdRecord = fromCcy === 'USD' ? saved : (dailySyncState.checkedDate === targetDate ? dailySyncState.usdRecord : null);
+    if (usdRecord) {
+      dailySyncState = {
+        checkedDate: targetDate,
+        rateDate: usdRecord.rateDate,
+        usdToVes: usdRecord.rate,
+        eurToVes: eurRecord ? eurRecord.rate : null,
+        usdRecord,
+        eurRecord,
+      };
+    }
+  } else {
+    resetDailyRateCache();
+  }
+
+  return {
+    record: saved,
+    action,
+    changed: true,
+    source: 'MANUAL',
+  };
+}
+
 // Convierte un monto desde VES, USD o EUR hacia USD usando tasas oficiales
 function convertToUsd(amount, currency, rates) {
   const num = Number(amount) || 0;
@@ -179,6 +270,7 @@ function parseApiRateDate(rawDate, fallbackDate) {
 
 module.exports = {
   fetchAndStoreOfficialRate,
+  registerManualRate,
   resetDailyRateCache,
   convertToUsd,
   convertUsdToVes,
