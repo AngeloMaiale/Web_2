@@ -2798,7 +2798,6 @@ $('cancel-overtime-modal-btn').addEventListener('click', () => $('overtime-modal
 $('close-loan-modal-btn').addEventListener('click', () => $('loan-modal').close());
 $('cancel-loan-modal-btn').addEventListener('click', () => $('loan-modal').close());
 $('close-loan-installments-modal-btn').addEventListener('click', () => $('loan-installments-modal').close());
-$('cancel-loan-installments-modal-btn').addEventListener('click', () => $('loan-installments-modal').close());
 $('loan-installments-table-body').addEventListener('click', (event) => {
   const button = event.target.closest('[data-action="skip-installment"]');
   if (button) skipLoanInstallment(button.dataset.installmentId);
