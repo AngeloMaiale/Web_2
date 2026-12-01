@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <section id="login-view" class="view active">
+  <section id="login-view" class="view">
     <div class="login-shell">
       <aside class="login-brand" aria-label="Presentación del sistema">
         <div class="brand-mark">
@@ -45,7 +45,6 @@
 
       <main class="login-card">
         <div class="login-card-header">
-          <img src="logo.jpg" alt="" class="login-logo" aria-hidden="true">
           <div>
             <h2>Iniciar sesión</h2>
             <p class="subtitle">Ingresa para continuar al panel</p>
@@ -95,7 +94,7 @@
               <span class="user-chip-label">Usuario activo</span>
               <span id="user-display" class="user-name"></span>
             </div>
-            <label id="profile-control" class="profile-control">
+            <label id="profile-control" class="profile-control" hidden>
               <span class="user-chip-label">Perfil activo</span>
               <select id="profile-select" aria-label="Cambiar perfil"></select>
             </label>
@@ -105,99 +104,668 @@
         </header>
 
         <main class="app-content">
-          <section id="dashboard-view" class="route-view">
-            <section class="welcome-card">
-              <div class="welcome-copy">
-                <p class="section-kicker">Panel principal</p>
-                <h2>Bienvenido, <span id="welcome-name"></span></h2>
-                <p>Consulta tus perfiles, la información de sesión y las opciones autorizadas.</p>
-              </div>
-              <div class="welcome-stats" aria-label="Resumen de sesión">
-                <div class="stat-card">
-                  <span class="stat-label">Usuario</span>
-                  <strong id="userid-display"></strong>
-                </div>
-                <div class="stat-card">
-                  <span class="stat-label">Perfil</span>
-                  <strong id="dashboard-role"></strong>
-                </div>
-                <div class="stat-card">
-                  <span class="stat-label">Sesión válida hasta</span>
-                  <strong id="expires-display"></strong>
-                </div>
-              </div>
-            </section>
-
-            <section class="panel profiles-panel">
-              <div class="panel-header">
-                <div>
-                  <p class="section-kicker">Accesos</p>
-                  <h2>Perfiles asignados</h2>
-                </div>
-              </div>
-              <div id="profiles-container" class="profiles-grid"></div>
-            </section>
-          </section>
-
-          <section id="companies-view" class="route-view" hidden>
-            <section class="panel business-panel">
-              <div class="panel-header">
-                <div>
-                  <p class="section-kicker">Organización</p>
-                  <h2>Empresas</h2>
-                </div>
-                <button id="new-company-btn" class="btn-primary btn-compact" type="button">Nueva empresa</button>
-              </div>
-              <p id="companies-feedback" class="table-feedback" role="status"></p>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Nombre</th>
-                      <th scope="col">RIF</th>
-                    </tr>
-                  </thead>
-                  <tbody id="companies-table-body"></tbody>
-                </table>
-              </div>
-            </section>
-          </section>
-
-          <section id="employees-view" class="route-view" hidden>
-            <section class="panel business-panel">
-              <div class="panel-header">
-                <div>
-                  <p class="section-kicker">Gestión de personal</p>
-                  <h2>Empleados</h2>
-                </div>
-                <button id="new-employee-btn" class="btn-primary btn-compact" type="button">Nuevo empleado</button>
-              </div>
-              <p id="employees-feedback" class="table-feedback" role="status"></p>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Nombre completo</th>
-                      <th scope="col">Cédula</th>
-                      <th scope="col">Tipo de contrato</th>
-                      <th scope="col">Frecuencia</th>
-                      <th scope="col">Estado</th>
-                    </tr>
-                  </thead>
-                  <tbody id="employees-table-body"></tbody>
-                </table>
-              </div>
-            </section>
-          </section>
-
-          <section id="empty-view" class="route-view panel" hidden>
-            <p class="section-kicker">Módulo no disponible</p>
-            <h2>Esta vista todavía no está implementada.</h2>
-          </section>
+          <div id="view-container"></div>
         </main>
       </div>
     </div>
   </section>
+
+  <template id="dashboard-template">
+    <section id="dashboard-view" class="route-view">
+      <section class="welcome-card">
+        <div class="welcome-copy">
+          <p class="section-kicker">Panel principal</p>
+          <h2>Bienvenido, <span id="welcome-name"></span></h2>
+          <p>Consulta tus perfiles y la información de tu sesión.</p>
+        </div>
+        <div class="welcome-stats" aria-label="Resumen de sesión">
+          <div class="stat-card">
+            <span class="stat-label">Usuario</span>
+            <strong id="userid-display"></strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Perfil</span>
+            <strong id="dashboard-role"></strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Sesión válida hasta</span>
+            <strong id="expires-display"></strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel profiles-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Accesos</p>
+            <h2>Perfiles asignados</h2>
+          </div>
+        </div>
+        <div id="profiles-container" class="profiles-grid"></div>
+      </section>
+
+      <section class="panel profiles-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Actividad del sistema</p>
+            <h2>Resumen operativo</h2>
+          </div>
+        </div>
+        <p id="dashboard-feedback" class="table-feedback" role="status"></p>
+        <div id="dashboard-metrics" class="welcome-stats"></div>
+      </section>
+    </section>
+  </template>
+
+  <template id="companies-template">
+    <section id="companies-view" class="route-view">
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Organización</p>
+            <h2>Empresas</h2>
+          </div>
+          <button id="new-company-btn" class="btn-primary btn-compact" type="button">Nueva empresa</button>
+        </div>
+        <p id="companies-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Nombre</th>
+                <th scope="col">RIF</th>
+                <th scope="col">N.º patronal IVSS</th>
+                <th scope="col">Dirección</th>
+                <th scope="col">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="companies-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Organización</p>
+            <h2>Departamentos</h2>
+          </div>
+          <button id="new-department-btn" class="btn-primary btn-compact" type="button">Nuevo departamento</button>
+        </div>
+        <p id="departments-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th scope="col">Empresa</th><th scope="col">Departamento</th></tr>
+            </thead>
+            <tbody id="departments-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Organización</p>
+            <h2>Cargos</h2>
+          </div>
+          <button id="new-position-btn" class="btn-primary btn-compact" type="button">Nuevo cargo</button>
+        </div>
+        <p id="positions-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th scope="col">Empresa</th><th scope="col">Cargo</th></tr>
+            </thead>
+            <tbody id="positions-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </template>
+
+  <template id="employees-template">
+    <section id="employees-view" class="route-view">
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Gestión de personal</p>
+            <h2>Empleados</h2>
+          </div>
+          <button id="new-employee-btn" class="btn-primary btn-compact" type="button">Nuevo empleado</button>
+        </div>
+        <p id="employees-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Nombre completo</th>
+                <th scope="col">Cédula</th>
+                <th scope="col">Código</th>
+                <th scope="col">Tipo de contrato</th>
+                <th scope="col">Frecuencia</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="employees-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </template>
+
+  <template id="concepts-template">
+    <section id="concepts-view" class="route-view">
+      <nav class="panel panel-header" role="tablist" aria-label="Secciones de conceptos">
+        <button id="concepts-catalog-tab" class="btn-secondary" type="button" role="tab" aria-selected="true" aria-controls="concepts-catalog-panel">Catálogo</button>
+        <button id="concepts-assignments-tab" class="btn-secondary" type="button" role="tab" aria-selected="false" aria-controls="concepts-assignments-panel">Asignaciones</button>
+        <button id="concepts-legal-tab" class="btn-secondary" type="button" role="tab" aria-selected="false" aria-controls="concepts-legal-panel">Legal</button>
+      </nav>
+
+      <section id="concepts-catalog-panel" class="panel business-panel" role="tabpanel" aria-labelledby="concepts-catalog-tab">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Catálogo de nómina</p>
+            <h2>Conceptos</h2>
+          </div>
+          <button id="new-concept-btn" class="btn-primary btn-compact" type="button">Nuevo concepto</button>
+        </div>
+        <p id="concepts-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Código</th>
+                <th scope="col">Nombre</th>
+                <th scope="col">Tipo</th>
+                <th scope="col">Salarial</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="concepts-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="concepts-assignments-panel" class="panel business-panel" role="tabpanel" aria-labelledby="concepts-assignments-tab" hidden>
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Conceptos recurrentes</p>
+            <h2>Asignaciones por empleado</h2>
+          </div>
+          <button id="new-assignment-btn" class="btn-primary btn-compact" type="button" disabled>Asignar concepto</button>
+        </div>
+        <div class="input-group">
+          <label for="assignments-employee">Empleado</label>
+          <select id="assignments-employee">
+            <option value="">Cargando empleados…</option>
+          </select>
+        </div>
+        <p id="assignments-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Concepto</th>
+                <th scope="col">Modo / valor</th>
+                <th scope="col">Moneda</th>
+                <th scope="col">Frecuencia</th>
+                <th scope="col">Vigencia</th>
+                <th scope="col">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="assignments-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="concepts-legal-panel" class="route-view" role="tabpanel" aria-labelledby="concepts-legal-tab" hidden>
+        <section class="panel business-panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-kicker">Deducciones legales</p>
+              <h2>Reglas legales</h2>
+            </div>
+            <button id="new-legal-rule-btn" class="btn-primary btn-compact" type="button">Nueva regla</button>
+          </div>
+          <p id="legal-rules-feedback" class="table-feedback" role="status"></p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th scope="col">Código</th><th scope="col">Nombre</th><th scope="col">Tasa trabajador</th><th scope="col">Tasa patronal</th><th scope="col">Base</th><th scope="col">Vigencia</th><th scope="col">Acciones</th></tr>
+              </thead>
+              <tbody id="legal-rules-table-body"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel business-panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-kicker">Valores normativos</p>
+              <h2>Parámetros legales</h2>
+            </div>
+            <button id="new-legal-parameter-btn" class="btn-primary btn-compact" type="button">Nuevo parámetro</button>
+          </div>
+          <p id="legal-parameters-feedback" class="table-feedback" role="status"></p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th scope="col">Código</th><th scope="col">Descripción</th><th scope="col">Valor</th><th scope="col">Moneda</th><th scope="col">Vigencia</th><th scope="col">Acciones</th></tr>
+              </thead>
+              <tbody id="legal-parameters-table-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+    </section>
+  </template>
+
+  <template id="time-template">
+    <section id="time-view" class="route-view">
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Asistencia</p>
+            <h2>Horas regulares</h2>
+          </div>
+          <button id="new-regular-time-btn" class="btn-primary btn-compact" type="button">Registrar horas</button>
+        </div>
+        <p id="regular-time-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Fecha</th>
+                <th scope="col">Empleado</th>
+                <th scope="col">Horas regulares</th>
+                <th scope="col">Horas nocturnas</th>
+                <th scope="col">Día de descanso</th>
+                <th scope="col">Feriado</th>
+              </tr>
+            </thead>
+            <tbody id="regular-time-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Horas extraordinarias</p>
+            <h2>Horas extra</h2>
+          </div>
+          <button id="new-overtime-btn" class="btn-primary btn-compact" type="button">Registrar hora extra</button>
+        </div>
+        <p id="overtime-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Fecha</th>
+                <th scope="col">Empleado</th>
+                <th scope="col">Tipo</th>
+                <th scope="col">Horas</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="overtime-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </template>
+
+  <template id="loans-template">
+    <section id="loans-view" class="route-view">
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Gestión de préstamos</p>
+            <h2>Préstamos</h2>
+          </div>
+          <button id="new-loan-btn" class="btn-primary btn-compact" type="button">Nuevo préstamo</button>
+        </div>
+        <p id="loans-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th scope="col">Empleado</th><th scope="col">Monto</th><th scope="col">Moneda</th><th scope="col">Cuotas pagadas / total</th><th scope="col">Saldo pendiente</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr>
+            </thead>
+            <tbody id="loans-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </template>
+
+  <template id="payroll-template">
+    <section id="payroll-view" class="route-view">
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Procesamiento</p>
+            <h2>Períodos de nómina</h2>
+          </div>
+          <button id="new-period-btn" class="btn-primary btn-compact" type="button">Nuevo período</button>
+        </div>
+        <p id="payroll-operation-feedback" class="table-feedback" role="status"></p>
+        <p id="payroll-periods-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th scope="col">Empresa</th><th scope="col">Frecuencia</th><th scope="col">Período</th><th scope="col">Fecha de pago</th><th scope="col">Estado</th><th scope="col">Neto (USD)</th><th scope="col">Neto (VES)</th><th scope="col">Acciones</th></tr>
+            </thead>
+            <tbody id="payroll-periods-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="payroll-novelties-panel" class="panel business-panel" hidden>
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Ajustes del período</p>
+            <h2 id="payroll-novelties-title">Novedades</h2>
+          </div>
+          <button id="new-novelty-btn" class="btn-primary btn-compact" type="button">Registrar novedad</button>
+        </div>
+        <p id="payroll-novelties-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th scope="col">Empleado</th><th scope="col">Concepto</th><th scope="col">Monto</th><th scope="col">Motivo</th></tr></thead>
+            <tbody id="payroll-novelties-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Conversión monetaria</p>
+            <h2>Tasas BCV</h2>
+          </div>
+          <button id="sync-bcv-btn" class="btn-secondary" type="button">Sincronizar tasa oficial</button>
+        </div>
+        <div class="modal-body employee-form-grid">
+          <div class="input-group">
+            <label for="bcv-rate-currency">Moneda de origen</label>
+            <select id="bcv-rate-currency"><option value="USD">USD</option><option value="EUR">EUR</option></select>
+          </div>
+          <div class="input-group">
+            <label for="bcv-rate-value">Tasa a VES</label>
+            <input id="bcv-rate-value" type="number" min="0.000001" step="0.000001">
+          </div>
+          <div class="input-group">
+            <label for="bcv-rate-date">Fecha (opcional)</label>
+            <input id="bcv-rate-date" type="date">
+          </div>
+          <div class="input-group">
+            <label for="bcv-rate-source">Fuente (opcional)</label>
+            <input id="bcv-rate-source" type="text" maxlength="40">
+          </div>
+          <button id="new-bcv-rate-btn" class="btn-primary btn-compact" type="button">Registrar tasa manual</button>
+        </div>
+        <p id="bcv-rates-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th scope="col">Fecha</th><th scope="col">Par</th><th scope="col">Tasa</th><th scope="col">Fuente</th></tr></thead>
+            <tbody id="bcv-rates-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </template>
+
+  <template id="receipts-template">
+    <section id="receipts-view" class="route-view">
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Comprobantes de pago</p>
+            <h2>Recibos de nómina</h2>
+          </div>
+        </div>
+        <p id="receipts-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th scope="col">Empleado</th><th scope="col">Período</th><th scope="col">Corrida</th><th scope="col">Acredita</th><th scope="col">Debita</th><th scope="col">Neto (moneda base)</th><th scope="col">Neto (VES)</th><th scope="col">Acciones</th></tr>
+            </thead>
+            <tbody id="receipts-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </template>
+
+  <dialog id="terms-modal" class="app-modal employee-modal" aria-labelledby="terms-modal-title">
+    <form id="terms-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Condiciones laborales</p>
+          <h2 id="terms-modal-title">Términos de <span id="terms-employee-name"></span></h2>
+        </div>
+        <button id="close-terms-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="terms-employee-id" name="employeeId" type="hidden">
+      <div class="modal-body employee-form-grid">
+        <div class="input-group">
+          <label for="terms-salary-type">Tipo de salario</label>
+          <select id="terms-salary-type" name="salaryType" required>
+            <option value="FIXED">Fijo</option>
+            <option value="HOURLY">Por hora</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="terms-salary-amount">Monto salarial</label>
+          <input id="terms-salary-amount" name="salaryAmount" type="number" min="0.01" step="0.01" required>
+        </div>
+        <div class="input-group">
+          <label for="terms-currency">Moneda</label>
+          <select id="terms-currency" name="currency" required>
+            <option value="USD">USD</option>
+            <option value="VES">VES</option>
+            <option value="EUR">EUR</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="terms-frequency">Frecuencia de pago</label>
+          <select id="terms-frequency" name="payFrequency" required>
+            <option value="WEEKLY">Semanal</option>
+            <option value="BIWEEKLY">Quincenal</option>
+            <option value="MONTHLY">Mensual</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="terms-shift">Jornada</label>
+          <select id="terms-shift" name="shift" required>
+            <option value="DAY">Diurna</option>
+            <option value="NIGHT">Nocturna</option>
+            <option value="MIXED">Mixta</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="terms-weekly-hours">Horas semanales</label>
+          <input id="terms-weekly-hours" name="weeklyHours" type="number" min="1" max="40" step="0.5">
+        </div>
+        <div class="input-group">
+          <label for="terms-daily-hours">Horas diarias</label>
+          <input id="terms-daily-hours" name="dailyHours" type="number" min="1" max="8" step="0.5">
+        </div>
+        <div class="input-group">
+          <label for="terms-effective-from">Vigente desde</label>
+          <input id="terms-effective-from" name="effectiveFrom" type="date" required>
+        </div>
+        <div class="input-group form-wide">
+          <label for="terms-effective-to">Vigente hasta (opcional)</label>
+          <input id="terms-effective-to" name="effectiveTo" type="date">
+        </div>
+        <p id="terms-form-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <section class="panel form-wide">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Historial</p>
+            <h3>Términos laborales</h3>
+          </div>
+        </div>
+        <p id="terms-history-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th scope="col">Departamento</th><th scope="col">Cargo</th><th scope="col">Salario</th><th scope="col">Frecuencia</th><th scope="col">Vigencia</th></tr>
+            </thead>
+            <tbody id="terms-history-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="panel form-wide">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Retención ISLR AR-I</p>
+            <h3>Declarar porcentaje ISLR</h3>
+          </div>
+        </div>
+        <div class="modal-body employee-form-grid">
+          <div class="input-group">
+            <label for="terms-islr-percentage">Porcentaje (0 a 1)</label>
+            <input id="terms-islr-percentage" type="number" min="0" max="1" step="0.0001" required>
+          </div>
+          <div class="input-group">
+            <label for="terms-islr-effective-from">Vigente desde</label>
+            <input id="terms-islr-effective-from" type="date" required>
+          </div>
+          <div class="input-group">
+            <label for="terms-islr-effective-to">Vigente hasta (opcional)</label>
+            <input id="terms-islr-effective-to" type="date">
+          </div>
+          <div class="input-group">
+            <label for="terms-islr-declared-on">Declarado el (opcional)</label>
+            <input id="terms-islr-declared-on" type="date">
+          </div>
+          <p id="terms-islr-error" class="modal-error form-wide" role="alert"></p>
+          <button id="save-islr-btn" class="btn-primary btn-compact form-wide" type="button">Guardar ISLR</button>
+          <div class="table-wrap form-wide">
+            <p id="islr-history-feedback" class="table-feedback" role="status"></p>
+            <table class="data-table">
+              <thead><tr><th scope="col">Porcentaje</th><th scope="col">Declarado</th><th scope="col">Vigencia</th></tr></thead>
+              <tbody id="islr-history-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      <div class="modal-actions">
+        <button id="cancel-terms-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-terms-btn" class="btn-primary btn-compact" type="submit">Guardar términos</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="assignment-modal" class="app-modal employee-modal" aria-labelledby="assignment-modal-title">
+    <form id="assignment-form" novalidate>
+      <div class="modal-header">
+        <div><p class="section-kicker">Conceptos recurrentes</p><h2 id="assignment-modal-title">Asignar concepto</h2></div>
+        <button id="close-assignment-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="assignment-employee-id" type="hidden">
+      <div class="modal-body employee-form-grid">
+        <div class="input-group form-wide">
+          <label for="assignment-concept">Concepto</label>
+          <select id="assignment-concept" required><option value="">Cargando conceptos…</option></select>
+        </div>
+        <div class="input-group">
+          <label for="assignment-mode">Modo</label>
+          <select id="assignment-mode" required><option value="FIXED_AMOUNT">Monto fijo</option><option value="PERCENT_OF_BASE">Porcentaje de la base</option></select>
+        </div>
+        <div class="input-group" id="assignment-amount-group">
+          <label for="assignment-amount">Monto</label>
+          <input id="assignment-amount" type="number" min="0.01" step="0.01">
+        </div>
+        <div class="input-group" id="assignment-percentage-group" hidden>
+          <label for="assignment-percentage">Porcentaje (0 a 1)</label>
+          <input id="assignment-percentage" type="number" min="0.000001" max="1" step="0.0001" disabled>
+        </div>
+        <div class="input-group">
+          <label for="assignment-currency">Moneda</label>
+          <select id="assignment-currency"><option>USD</option><option>VES</option><option>EUR</option></select>
+        </div>
+        <div class="input-group">
+          <label for="assignment-effective-from">Vigente desde</label>
+          <input id="assignment-effective-from" type="date" required>
+        </div>
+        <div class="input-group">
+          <label for="assignment-effective-to">Vigente hasta (opcional)</label>
+          <input id="assignment-effective-to" type="date">
+        </div>
+        <div class="input-group form-wide">
+          <label for="assignment-applies-to">Frecuencias (opcional; sin selección aplica a todas)</label>
+          <select id="assignment-applies-to" multiple>
+            <option value="WEEKLY">Semanal</option><option value="BIWEEKLY">Quincenal</option><option value="MONTHLY">Mensual</option>
+          </select>
+        </div>
+        <div class="input-group form-wide">
+          <label for="assignment-notes">Notas (opcional)</label>
+          <textarea id="assignment-notes" rows="2" maxlength="300"></textarea>
+        </div>
+        <p id="assignment-form-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-assignment-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-assignment-btn" class="btn-primary btn-compact" type="submit">Guardar asignación</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="legal-rule-modal" class="app-modal employee-modal" aria-labelledby="legal-rule-modal-title">
+    <form id="legal-rule-form" novalidate>
+      <div class="modal-header">
+        <div><p class="section-kicker">Deducciones legales</p><h2 id="legal-rule-modal-title">Nueva regla legal</h2></div>
+        <button id="close-legal-rule-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="legal-rule-id" type="hidden">
+      <div class="modal-body employee-form-grid">
+        <div class="input-group"><label for="legal-rule-code">Código</label><input id="legal-rule-code" type="text" minlength="2" maxlength="50" required></div>
+        <div class="input-group"><label for="legal-rule-name">Nombre</label><input id="legal-rule-name" type="text" minlength="2" maxlength="120" required></div>
+        <div class="input-group"><label for="legal-rule-employee-rate">Tasa trabajador (0 a 1)</label><input id="legal-rule-employee-rate" type="number" min="0" max="1" step="0.0001" value="0" required></div>
+        <div class="input-group"><label for="legal-rule-employer-rate">Tasa patronal (0 a 1)</label><input id="legal-rule-employer-rate" type="number" min="0" max="1" step="0.0001" value="0" required></div>
+        <div class="input-group"><label for="legal-rule-base-kind">Base legal</label><select id="legal-rule-base-kind"><option value="NORMAL_SALARY">Salario normal</option><option value="INTEGRAL_SALARY">Salario integral</option></select></div>
+        <div class="input-group"><label for="legal-rule-cap">Tope en salarios mínimos (opcional)</label><input id="legal-rule-cap" type="number" min="0.01" step="0.01"></div>
+        <div class="input-group"><label for="legal-rule-weekly-proration">Prorrateo semanal</label><select id="legal-rule-weekly-proration"><option value="false">No</option><option value="true">Sí</option></select></div>
+        <div class="input-group"><label for="legal-rule-effective-from">Vigente desde</label><input id="legal-rule-effective-from" type="date" required></div>
+        <div class="input-group form-wide"><label for="legal-rule-effective-to">Vigente hasta (opcional)</label><input id="legal-rule-effective-to" type="date"></div>
+        <p id="legal-rule-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-legal-rule-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-legal-rule-btn" class="btn-primary btn-compact" type="submit">Guardar regla</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="legal-parameter-modal" class="app-modal employee-modal" aria-labelledby="legal-parameter-modal-title">
+    <form id="legal-parameter-form" novalidate>
+      <div class="modal-header">
+        <div><p class="section-kicker">Valores normativos</p><h2 id="legal-parameter-modal-title">Nuevo parámetro legal</h2></div>
+        <button id="close-legal-parameter-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="legal-parameter-id" type="hidden">
+      <div class="modal-body employee-form-grid">
+        <div class="input-group"><label for="legal-parameter-code">Código</label><input id="legal-parameter-code" type="text" minlength="2" maxlength="60" required></div>
+        <div class="input-group"><label for="legal-parameter-description">Descripción (opcional)</label><input id="legal-parameter-description" type="text" minlength="2" maxlength="200"></div>
+        <div class="input-group"><label for="legal-parameter-value">Valor</label><input id="legal-parameter-value" type="number" min="0" step="0.0001" required></div>
+        <div class="input-group"><label for="legal-parameter-currency">Moneda</label><select id="legal-parameter-currency"><option>USD</option><option>VES</option><option>EUR</option></select></div>
+        <div class="input-group"><label for="legal-parameter-effective-from">Vigente desde</label><input id="legal-parameter-effective-from" type="date" required></div>
+        <div class="input-group"><label for="legal-parameter-effective-to">Vigente hasta (opcional)</label><input id="legal-parameter-effective-to" type="date"></div>
+        <p id="legal-parameter-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-legal-parameter-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-legal-parameter-btn" class="btn-primary btn-compact" type="submit">Guardar parámetro</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="company-modal" class="app-modal" aria-labelledby="modal-title">
     <form id="company-form" novalidate>
@@ -218,7 +786,7 @@
           <input id="company-rif" name="rif" type="text" minlength="12" maxlength="12" pattern="[JVEGP]-[0-9]{8}-[0-9]" placeholder="J-12345678-9" title="Formato: J-12345678-9" required>
         </div>
         <div class="input-group">
-          <label for="company-ivss">N° patronal IVSS (opcional)</label>
+          <label for="company-ivss">N.º patronal IVSS (opcional)</label>
           <input id="company-ivss" name="ivssEmployerNo" type="text" minlength="2" maxlength="50">
         </div>
         <div class="input-group">
@@ -230,6 +798,35 @@
       <div class="modal-actions">
         <button id="cancel-modal-btn" class="btn-secondary" type="button">Cancelar</button>
         <button id="save-company-btn" class="btn-primary btn-compact" type="submit">Guardar empresa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="organization-item-modal" class="app-modal" aria-labelledby="organization-item-modal-title">
+    <form id="organization-item-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Organización</p>
+          <h2 id="organization-item-modal-title"></h2>
+        </div>
+        <button id="close-organization-item-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="input-group">
+          <label for="organization-item-company">Empresa</label>
+          <select id="organization-item-company" required>
+            <option value="">Selecciona una empresa</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label id="organization-item-name-label" for="organization-item-name">Nombre</label>
+          <input id="organization-item-name" type="text" minlength="2" maxlength="120" required>
+        </div>
+        <p id="organization-item-error" class="modal-error" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-organization-item-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-organization-item-btn" class="btn-primary btn-compact" type="submit">Guardar</button>
       </div>
     </form>
   </dialog>
@@ -253,106 +850,347 @@
         </div>
         <div class="input-group">
           <label for="employee-code">Código de empleado</label>
-          <input id="employee-code" name="employeeCode" type="text" minlength="1" maxlength="40" required>
-          <small id="employee-code-error" class="field-error"></small>
+          <input id="employee-code" name="employeeCode" type="text" maxlength="40" required>
         </div>
         <div class="input-group">
           <label for="employee-first-name">Nombre</label>
-          <input id="employee-first-name" name="firstName" type="text" minlength="2" maxlength="100" required autocomplete="given-name">
-          <small id="employee-first-name-error" class="field-error"></small>
+          <input id="employee-first-name" name="firstName" type="text" minlength="2" maxlength="100" required>
         </div>
         <div class="input-group">
           <label for="employee-last-name">Apellido</label>
-          <input id="employee-last-name" name="lastName" type="text" minlength="2" maxlength="100" required autocomplete="family-name">
-          <small id="employee-last-name-error" class="field-error"></small>
+          <input id="employee-last-name" name="lastName" type="text" minlength="2" maxlength="100" required>
         </div>
         <div class="input-group">
           <label for="employee-national-id">Cédula</label>
-          <input id="employee-national-id" name="nationalId" type="text" pattern="[VE]-[0-9]{6,9}" maxlength="11" placeholder="V-12345678" title="Formato: V-12345678" required>
-          <small id="employee-national-id-error" class="field-error"></small>
+          <input id="employee-national-id" name="nationalId" type="text" minlength="8" maxlength="12" pattern="[VE]-[0-9]{6,9}" placeholder="V-12345678" required>
         </div>
         <div class="input-group">
           <label for="employee-rif">RIF (opcional)</label>
-          <input id="employee-rif" name="rif" type="text" pattern="[JVEGP]-[0-9]{8}-[0-9]" maxlength="12" placeholder="J-12345678-9" title="Formato: J-12345678-9">
-          <small id="employee-rif-error" class="field-error"></small>
+          <input id="employee-rif" name="rif" type="text" minlength="12" maxlength="12" pattern="[JVEGP]-[0-9]{8}-[0-9]" placeholder="V-12345678-9">
         </div>
-        <div class="input-group">
-          <label for="employee-ivss">N° IVSS (opcional)</label>
-          <input id="employee-ivss" name="ivssNo" type="text" minlength="2" maxlength="50">
-          <small id="employee-ivss-error" class="field-error"></small>
-        </div>
-        <div class="input-group">
+        <div class="input-group form-wide">
           <label for="employee-hire-date">Fecha de ingreso</label>
           <input id="employee-hire-date" name="hireDate" type="date" required>
-          <small id="employee-hire-date-error" class="field-error"></small>
         </div>
-        <div class="input-group">
-          <label for="employee-birth-date">Fecha de nacimiento (opcional)</label>
-          <input id="employee-birth-date" name="birthDate" type="date">
-          <small id="employee-birth-date-error" class="field-error"></small>
-        </div>
-        <div class="input-group">
-          <label for="employee-email">Correo (opcional)</label>
-          <input id="employee-email" name="email" type="email" maxlength="254" autocomplete="email">
-          <small id="employee-email-error" class="field-error"></small>
-        </div>
-        <div class="input-group">
-          <label for="employee-phone">Teléfono (opcional)</label>
-          <input id="employee-phone" name="phone" type="tel" minlength="7" maxlength="30" autocomplete="tel">
-          <small id="employee-phone-error" class="field-error"></small>
-        </div>
-        <div class="input-group">
-          <label for="employee-salary-type">Tipo de contrato</label>
-          <select id="employee-salary-type" name="salaryType" required>
-            <option value="FIXED">Fijo</option>
-            <option value="HOURLY">Por hora</option>
-          </select>
-          <small id="employee-salary-type-error" class="field-error"></small>
-        </div>
-        <div class="input-group">
-          <label for="employee-salary-amount">Monto salarial</label>
-          <input id="employee-salary-amount" name="salaryAmount" type="number" min="0.01" step="0.01" required>
-          <small id="employee-salary-amount-error" class="field-error"></small>
-        </div>
-        <div class="input-group">
-          <label for="employee-currency">Moneda</label>
-          <select id="employee-currency" name="currency" required>
-            <option value="VES">VES</option>
-            <option value="USD">USD</option>
-            <option value="EUR">EUR</option>
-          </select>
-          <small id="employee-currency-error" class="field-error"></small>
-        </div>
-        <div class="input-group">
-          <label for="employee-pay-frequency">Frecuencia de pago</label>
-          <select id="employee-pay-frequency" name="payFrequency" required>
-            <option value="WEEKLY">Semanal</option>
-            <option value="BIWEEKLY">Quincenal</option>
-            <option value="MONTHLY">Mensual</option>
-          </select>
-          <small id="employee-pay-frequency-error" class="field-error"></small>
-        </div>
-        <div class="input-group">
-          <label for="employee-shift">Jornada</label>
-          <select id="employee-shift" name="shift" required>
-            <option value="DAY">Diurna</option>
-            <option value="NIGHT">Nocturna</option>
-            <option value="MIXED">Mixta</option>
-          </select>
-          <small id="employee-shift-error" class="field-error"></small>
-        </div>
-        <div class="input-group">
-          <label for="employee-effective-from">Vigencia de los términos</label>
-          <input id="employee-effective-from" name="effectiveFrom" type="date" required>
-          <small id="employee-effective-from-error" class="field-error"></small>
-        </div>
-        <p id="employee-modal-error" class="modal-error form-wide" role="alert"></p>
+        <p id="employee-form-error" class="modal-error form-wide" role="alert"></p>
       </div>
       <div class="modal-actions">
         <button id="cancel-employee-modal-btn" class="btn-secondary" type="button">Cancelar</button>
         <button id="save-employee-btn" class="btn-primary btn-compact" type="submit">Guardar empleado</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="employee-edit-modal" class="app-modal employee-modal" aria-labelledby="employee-edit-modal-title">
+    <form id="employee-edit-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Gestión de personal</p>
+          <h2 id="employee-edit-modal-title">Editar empleado</h2>
+        </div>
+        <button id="close-employee-edit-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="employee-edit-id" type="hidden">
+      <div class="modal-body employee-form-grid">
+        <div class="input-group"><label for="employee-edit-code">Código</label><input id="employee-edit-code" type="text" maxlength="40" required></div>
+        <div class="input-group"><label for="employee-edit-national-id">Cédula</label><input id="employee-edit-national-id" type="text" maxlength="12" required></div>
+        <div class="input-group"><label for="employee-edit-first-name">Nombre</label><input id="employee-edit-first-name" type="text" minlength="2" maxlength="100" required></div>
+        <div class="input-group"><label for="employee-edit-last-name">Apellido</label><input id="employee-edit-last-name" type="text" minlength="2" maxlength="100" required></div>
+        <div class="input-group"><label for="employee-edit-rif">RIF (opcional)</label><input id="employee-edit-rif" type="text" maxlength="12"></div>
+        <div class="input-group"><label for="employee-edit-ivss">N.º IVSS (opcional)</label><input id="employee-edit-ivss" type="text" maxlength="50"></div>
+        <div class="input-group"><label for="employee-edit-birth-date">Fecha de nacimiento</label><input id="employee-edit-birth-date" type="date"></div>
+        <div class="input-group"><label for="employee-edit-hire-date">Fecha de ingreso</label><input id="employee-edit-hire-date" type="date" required></div>
+        <div class="input-group"><label for="employee-edit-email">Correo</label><input id="employee-edit-email" type="email" maxlength="254"></div>
+        <div class="input-group"><label for="employee-edit-phone">Teléfono</label><input id="employee-edit-phone" type="tel" maxlength="30"></div>
+        <div class="input-group"><label for="employee-edit-termination-date">Fecha de egreso</label><input id="employee-edit-termination-date" type="date"></div>
+        <div class="input-group"><label for="employee-edit-bank-name">Banco</label><input id="employee-edit-bank-name" type="text" maxlength="100"></div>
+        <div class="input-group"><label for="employee-edit-account-no">Cuenta bancaria</label><input id="employee-edit-account-no" type="text" inputmode="numeric" pattern="[0-9]{20}" maxlength="20"></div>
+        <div class="input-group"><label for="employee-edit-account-type">Tipo de cuenta</label><input id="employee-edit-account-type" type="text" maxlength="30"></div>
+        <div class="input-group form-wide"><label for="employee-edit-currency">Moneda de la cuenta</label><select id="employee-edit-currency"><option value="VES">VES</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
+        <p id="employee-edit-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-employee-edit-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-employee-edit-btn" class="btn-primary btn-compact" type="submit">Guardar cambios</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="employee-status-modal" class="app-modal" aria-labelledby="employee-status-modal-title">
+    <form id="employee-status-form" novalidate>
+      <div class="modal-header">
+        <div><p class="section-kicker">Gestión de personal</p><h2 id="employee-status-modal-title">Cambiar estado</h2></div>
+        <button id="close-employee-status-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="employee-status-id" type="hidden">
+      <div class="modal-body">
+        <div class="input-group">
+          <label for="employee-new-status">Estado</label>
+          <select id="employee-new-status" required>
+            <option value="ACTIVE">Activo</option><option value="SUSPENDED">Suspendido</option><option value="ON_LEAVE">De permiso</option><option value="TERMINATED">Terminado</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="employee-status-termination-date">Fecha de egreso (opcional)</label>
+          <input id="employee-status-termination-date" type="date">
+        </div>
+        <p id="employee-status-error" class="modal-error" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-employee-status-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-employee-status-btn" class="btn-primary btn-compact" type="submit">Guardar estado</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="concept-modal" class="app-modal employee-modal" aria-labelledby="concept-modal-title">
+    <form id="concept-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Catálogo de nómina</p>
+          <h2 id="concept-modal-title">Nuevo concepto</h2>
+        </div>
+        <button id="close-concept-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body employee-form-grid">
+        <div class="input-group">
+          <label for="concept-code">Código</label>
+          <input id="concept-code" name="code" type="text" minlength="2" maxlength="50" required>
+        </div>
+        <div class="input-group">
+          <label for="concept-name">Nombre</label>
+          <input id="concept-name" name="name" type="text" minlength="2" maxlength="120" required>
+        </div>
+        <div class="input-group">
+          <label for="concept-kind">Tipo</label>
+          <select id="concept-kind" name="kind" required>
+            <option value="">Selecciona un tipo</option>
+            <option value="EARNING">Acredita</option>
+            <option value="DEDUCTION">Debita</option>
+            <option value="EMPLOYER_CONTRIBUTION">Aporte patronal</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="concept-category">Categoría</label>
+          <select id="concept-category" name="category" required>
+            <option value="">Selecciona una categoría</option>
+          </select>
+        </div>
+        <div class="input-group form-wide">
+          <label for="concept-is-salary">¿Es salarial?</label>
+          <select id="concept-is-salary" name="isSalary">
+            <option value="false">No</option>
+            <option value="true">Sí</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="concept-legal-rule-code">Código de regla legal (opcional)</label>
+          <input id="concept-legal-rule-code" type="text" minlength="2" maxlength="50">
+        </div>
+        <div class="input-group">
+          <label for="concept-active">Estado</label>
+          <select id="concept-active"><option value="true">Activo</option><option value="false">Inactivo</option></select>
+        </div>
+        <p id="concept-form-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-concept-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-concept-btn" class="btn-primary btn-compact" type="submit">Guardar concepto</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="regular-time-modal" class="app-modal employee-modal" aria-labelledby="regular-time-modal-title">
+    <form id="regular-time-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Asistencia</p>
+          <h2 id="regular-time-modal-title">Registrar horas</h2>
+        </div>
+        <button id="close-regular-time-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body employee-form-grid">
+        <div class="input-group">
+          <label for="regular-time-employee">Empleado</label>
+          <select id="regular-time-employee" name="employeeId" required>
+            <option value="">Selecciona un empleado</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="regular-time-date">Fecha de trabajo</label>
+          <input id="regular-time-date" name="workDate" type="date" required>
+        </div>
+        <div class="input-group">
+          <label for="regular-time-hours">Horas regulares</label>
+          <input id="regular-time-hours" name="regularHours" type="number" min="0" max="24" step="0.25" value="0" required>
+        </div>
+        <div class="input-group">
+          <label for="regular-night-hours">Horas nocturnas</label>
+          <input id="regular-night-hours" name="nightHours" type="number" min="0" max="24" step="0.25" value="0" required>
+        </div>
+        <div class="input-group form-wide">
+          <label for="regular-time-is-rest-day">¿Es día de descanso?</label>
+          <select id="regular-time-is-rest-day" name="isRestDay">
+            <option value="false">No</option>
+            <option value="true">Sí</option>
+          </select>
+        </div>
+        <p id="regular-time-form-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-regular-time-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-regular-time-btn" class="btn-primary btn-compact" type="submit">Guardar horas</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="overtime-modal" class="app-modal employee-modal" aria-labelledby="overtime-modal-title">
+    <form id="overtime-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Horas extraordinarias</p>
+          <h2 id="overtime-modal-title">Registrar hora extra</h2>
+        </div>
+        <button id="close-overtime-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body employee-form-grid">
+        <div class="input-group">
+          <label for="overtime-employee">Empleado</label>
+          <select id="overtime-employee" name="employeeId" required>
+            <option value="">Selecciona un empleado</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="overtime-date">Fecha de trabajo</label>
+          <input id="overtime-date" name="workDate" type="date" required>
+        </div>
+        <div class="input-group">
+          <label for="overtime-type">Tipo de hora extra</label>
+          <select id="overtime-type" name="overtimeTypeId" required>
+            <option value="">Selecciona un tipo</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="overtime-hours">Horas extra</label>
+          <input id="overtime-hours" name="hours" type="number" min="0.25" max="12" step="0.25" required>
+        </div>
+        <p id="overtime-form-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-overtime-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-overtime-btn" class="btn-primary btn-compact" type="submit">Guardar hora extra</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="loan-modal" class="app-modal employee-modal" aria-labelledby="loan-modal-title">
+    <form id="loan-form" novalidate>
+      <div class="modal-header">
+        <div><p class="section-kicker">Gestión de préstamos</p><h2 id="loan-modal-title">Nuevo préstamo</h2></div>
+        <button id="close-loan-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body employee-form-grid">
+        <div class="input-group form-wide">
+          <label for="loan-employee">Empleado</label>
+          <select id="loan-employee" required><option value="">Selecciona un empleado</option></select>
+        </div>
+        <div class="input-group"><label for="loan-principal">Monto</label><input id="loan-principal" type="number" min="0.01" step="0.01" required></div>
+        <div class="input-group"><label for="loan-currency">Moneda</label><select id="loan-currency"><option>USD</option><option>VES</option><option>EUR</option></select></div>
+        <div class="input-group"><label for="loan-interest-rate">Tasa de interés (0 a 1)</label><input id="loan-interest-rate" type="number" min="0" max="1" step="0.0001" value="0" required></div>
+        <div class="input-group"><label for="loan-installments-count">Número de cuotas</label><input id="loan-installments-count" type="number" min="1" max="120" step="1" required></div>
+        <div class="input-group"><label for="loan-frequency">Frecuencia (opcional)</label><select id="loan-frequency"><option value="">Usar frecuencia del empleado</option><option value="WEEKLY">Semanal</option><option value="BIWEEKLY">Quincenal</option><option value="MONTHLY">Mensual</option></select></div>
+        <div class="input-group"><label for="loan-granted-on">Fecha de otorgamiento</label><input id="loan-granted-on" type="date"></div>
+        <div class="input-group"><label for="loan-first-deduction">Primera deducción</label><input id="loan-first-deduction" type="date" required></div>
+        <div class="input-group form-wide"><label for="loan-notes">Notas (opcional)</label><textarea id="loan-notes" rows="2" maxlength="300"></textarea></div>
+        <p id="loan-form-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-loan-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-loan-btn" class="btn-primary btn-compact" type="submit">Crear préstamo</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="loan-installments-modal" class="app-modal employee-modal" aria-labelledby="loan-installments-title">
+    <div>
+      <div class="modal-header">
+        <div><p class="section-kicker">Cronograma</p><h2 id="loan-installments-title">Cuotas del préstamo</h2></div>
+        <button id="close-loan-installments-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="loan-installments-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th scope="col">N.º</th><th scope="col">Vencimiento</th><th scope="col">Monto</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
+            <tbody id="loan-installments-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-actions"><button id="cancel-loan-installments-modal-btn" class="btn-secondary" type="button">Cerrar</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="period-modal" class="app-modal employee-modal" aria-labelledby="period-modal-title">
+    <form id="period-form" novalidate>
+      <div class="modal-header">
+        <div><p class="section-kicker">Procesamiento</p><h2 id="period-modal-title">Nuevo período de nómina</h2></div>
+        <button id="close-period-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body employee-form-grid">
+        <div class="input-group form-wide"><label for="period-company">Empresa</label><select id="period-company" required><option value="">Selecciona una empresa</option></select></div>
+        <div class="input-group"><label for="period-frequency">Frecuencia</label><select id="period-frequency" required><option value="WEEKLY">Semanal</option><option value="BIWEEKLY">Quincenal</option><option value="MONTHLY">Mensual</option></select></div>
+        <div class="input-group"><label for="period-start">Fecha inicio</label><input id="period-start" type="date" required></div>
+        <div class="input-group"><label for="period-end">Fecha fin</label><input id="period-end" type="date" required></div>
+        <div class="input-group"><label for="period-pay-date">Fecha de pago (opcional)</label><input id="period-pay-date" type="date"></div>
+        <p id="period-form-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-period-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-period-btn" class="btn-primary btn-compact" type="submit">Crear período</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="novelty-modal" class="app-modal employee-modal" aria-labelledby="novelty-modal-title">
+    <form id="novelty-form" novalidate>
+      <div class="modal-header">
+        <div><p class="section-kicker">Ajustes del período</p><h2 id="novelty-modal-title">Registrar novedad</h2></div>
+        <button id="close-novelty-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="novelty-period-id" type="hidden">
+      <div class="modal-body employee-form-grid">
+        <div class="input-group form-wide"><label for="novelty-employee">Empleado</label><select id="novelty-employee" required><option value="">Selecciona un empleado</option></select></div>
+        <div class="input-group form-wide"><label for="novelty-concept">Concepto</label><select id="novelty-concept" required><option value="">Selecciona un concepto</option></select></div>
+        <div class="input-group"><label for="novelty-amount">Monto</label><input id="novelty-amount" type="number" min="0.01" step="0.01" required></div>
+        <div class="input-group"><label for="novelty-currency">Moneda</label><select id="novelty-currency"><option>USD</option><option>VES</option><option>EUR</option></select></div>
+        <div class="input-group form-wide"><label for="novelty-reason">Motivo (opcional)</label><textarea id="novelty-reason" rows="2" maxlength="250"></textarea></div>
+        <p id="novelty-form-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-novelty-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-novelty-btn" class="btn-primary btn-compact" type="submit">Guardar novedad</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="receipt-modal" class="app-modal employee-modal" aria-labelledby="receipt-modal-title">
+    <div>
+      <div class="modal-header">
+        <div><p class="section-kicker">Comprobante</p><h2 id="receipt-modal-title">Detalle del recibo</h2></div>
+        <button id="close-receipt-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="receipt-detail-summary" class="table-feedback"></p>
+        <p id="receipt-detail-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th scope="col">Código</th><th scope="col">Descripción</th><th scope="col">Tipo</th><th scope="col">Monto</th><th scope="col">Monto (VES)</th></tr></thead>
+            <tbody id="receipt-lines-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-actions"><button id="cancel-receipt-modal-btn" class="btn-secondary" type="button">Cerrar</button></div>
+    </div>
   </dialog>
 
   <div id="app-toast" class="toast" role="status" aria-live="polite"></div>
