@@ -1259,3 +1259,131 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+.app-modal > div {
+  padding: 23px;
+}
+
+.action-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.data-table .btn-secondary {
+  padding: 6px 11px;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.data-table td:last-child .action-group {
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 1180px) {
+  .data-table td:last-child .action-group {
+    flex-wrap: wrap;
+  }
+}
+
+.employee-form-grid > .btn-compact {
+  align-self: end;
+  margin-bottom: 13px;
+}
+
+.auth-boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: var(--teal-050);
+  color: var(--teal-900);
+  font-weight: 600;
+}
+
+.auth-boot-loader[hidden] {
+  display: none !important;
+}
+
+.boot-spinner {
+  width: 34px;
+  height: 34px;
+  border: 3px solid var(--teal-100);
+  border-top-color: var(--teal-600);
+  border-radius: 50%;
+  animation: boot-spin 0.7s linear infinite;
+}
+
+@keyframes boot-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.profile-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+[role="tab"][aria-selected="true"] {
+  border-color: var(--teal-600);
+  background: var(--teal-600);
+  color: #fff;
+}
+
+.matrix-cell-center {
+  text-align: center;
+}
+
+.permission-checkbox {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--teal-600);
+  cursor: pointer;
+}
+
+.permission-checkbox:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.audit-json-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.audit-json-card {
+  min-width: 0;
+}
+
+.audit-json-pre {
+  margin-top: 8px;
+  padding: 14px;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 700px) {
+  .audit-json-grid {
+    grid-template-columns: 1fr;
+  }
+}
+

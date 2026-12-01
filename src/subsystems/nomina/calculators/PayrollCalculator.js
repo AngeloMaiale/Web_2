@@ -152,7 +152,9 @@ function calculateEmployeePayroll({
       ? Math.min(rawBase, rule.capInMinWages * minWageUsd)
       : rawBase;
 
-    const factor = rule.weeklyProration ? (12 / 52) * period.mondaysCount : 1;
+    const factor = rule.weeklyProration
+      ? (12 / 52) * period.mondaysCount
+      : (rule.baseKind === 'NORMAL_SALARY' ? 1 / freqScale : 1);
     const empDeduction = round2(cappedBase * factor * rule.employeeRate);
     const empContribution = round2(cappedBase * factor * rule.employerRate);
 
@@ -264,7 +266,7 @@ function computeBaseSalary({ employee, terms, timeEntries, rates, baseConcept, l
     const factor = terms.payFrequency === 'MONTHLY'
       ? 1
       : (terms.payFrequency === 'BIWEEKLY' ? 0.5 : 12 / 52);
-    const periodBaseUsd = round2(baseUsd * factor);
+    const fixedBaseUsd = round2(baseUsd * factor);
     const dailyHours = Number(terms.dailyHours) || 8;
     const hourlyRateUsd = baseUsd / (30 * dailyHours);
 
@@ -274,10 +276,57 @@ function computeBaseSalary({ employee, terms, timeEntries, rates, baseConcept, l
       quantity: 1,
       baseAmount: round2(baseUsd),
       rate: round2(factor),
-      amount: periodBaseUsd,
+      amount: fixedBaseUsd,
       kind: 'EARNING',
     });
 
+    // Recargos LOTTT por horas nocturnas (+30% Art. 117) y descanso/feriado (+50% Art. 120) en empleados fijos
+    let nightSurchargeSum = 0;
+    let nightHoursTotal = 0;
+    let holidaySurchargeSum = 0;
+    let holidayHoursTotal = 0;
+
+    for (const te of timeEntries) {
+      if (te.nightHours > 0) {
+        nightSurchargeSum += te.nightHours * hourlyRateUsd * 0.30;
+        nightHoursTotal += te.nightHours;
+      }
+      if (te.isRestDay || te.isHoliday) {
+        const dayHours = (te.regularHours || 0) + (te.nightHours || 0);
+        if (dayHours > 0) {
+          holidaySurchargeSum += dayHours * hourlyRateUsd * 0.50;
+          holidayHoursTotal += dayHours;
+        }
+      }
+    }
+
+    const nightSurchargeAmount = round2(nightSurchargeSum);
+    const holidaySurchargeAmount = round2(holidaySurchargeSum);
+
+    if (nightSurchargeAmount > 0) {
+      lines.push({
+        conceptId: baseConcept.id,
+        description: 'Bono nocturno (+30% LOTTT)',
+        quantity: round2(nightHoursTotal),
+        baseAmount: round2(hourlyRateUsd),
+        rate: 0.3,
+        amount: nightSurchargeAmount,
+        kind: 'EARNING',
+      });
+    }
+    if (holidaySurchargeAmount > 0) {
+      lines.push({
+        conceptId: baseConcept.id,
+        description: 'Recargo descanso/feriado (+50% LOTTT)',
+        quantity: round2(holidayHoursTotal),
+        baseAmount: round2(hourlyRateUsd),
+        rate: 0.5,
+        amount: holidaySurchargeAmount,
+        kind: 'EARNING',
+      });
+    }
+
+    const periodBaseUsd = round2(fixedBaseUsd + nightSurchargeAmount + holidaySurchargeAmount);
     return { periodBaseUsd, monthlyNormalUsd: baseUsd, hourlyRateUsd };
   }
 

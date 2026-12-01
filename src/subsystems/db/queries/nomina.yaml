@@ -10,6 +10,7 @@ listarEmpresas: |
          address,
          created_at AS "createdAt"
     FROM company
+   WHERE ($1::bigint IS NULL OR id = $1)
    ORDER BY id
 
 getEmpresaById: |
@@ -521,19 +522,21 @@ listarConceptosPorEmpleado: |
    ORDER BY ec.effective_from DESC, ec.id DESC
 
 getAsignacionConceptoById: |
-  SELECT id,
-         employee_id AS "employeeId",
-         concept_id AS "conceptId",
-         mode,
-         amount::float8 AS amount,
-         percentage::float8 AS percentage,
-         currency,
-         applies_to::text[] AS "appliesTo",
-         effective_from::text AS "effectiveFrom",
-         effective_to::text AS "effectiveTo",
-         notes
-    FROM employee_concept
-   WHERE id = $1
+  SELECT ec.id,
+         ec.employee_id AS "employeeId",
+         e.company_id AS "companyId",
+         ec.concept_id AS "conceptId",
+         ec.mode,
+         ec.amount::float8 AS amount,
+         ec.percentage::float8 AS percentage,
+         ec.currency,
+         ec.applies_to::text[] AS "appliesTo",
+         ec.effective_from::text AS "effectiveFrom",
+         ec.effective_to::text AS "effectiveTo",
+         ec.notes
+    FROM employee_concept ec
+    JOIN employee e ON e.id = ec.employee_id
+   WHERE ec.id = $1
 
 existeAsignacionConceptoSolapada: |
   SELECT id
@@ -757,16 +760,18 @@ listarHorasExtra: |
    ORDER BY oe.work_date DESC, oe.id DESC
 
 getHoraExtraById: |
-  SELECT id,
-         employee_id AS "employeeId",
-         work_date::text AS "workDate",
-         overtime_type_id AS "overtimeTypeId",
-         hours::float8 AS hours,
-         approved_by AS "approvedBy",
-         approved_at AS "approvedAt",
-         payroll_run_id AS "payrollRunId"
-    FROM overtime_entry
-   WHERE id = $1
+  SELECT oe.id,
+         oe.employee_id AS "employeeId",
+         e.company_id AS "companyId",
+         oe.work_date::text AS "workDate",
+         oe.overtime_type_id AS "overtimeTypeId",
+         oe.hours::float8 AS hours,
+         oe.approved_by AS "approvedBy",
+         oe.approved_at AS "approvedAt",
+         oe.payroll_run_id AS "payrollRunId"
+    FROM overtime_entry oe
+    JOIN employee e ON e.id = oe.employee_id
+   WHERE oe.id = $1
 
 getHoraExtraUnica: |
   SELECT id,
@@ -855,6 +860,7 @@ listarPrestamos: |
 getPrestamoById: |
   SELECT l.id,
          l.employee_id AS "employeeId",
+         e.company_id AS "companyId",
          l.principal::float8 AS principal,
          l.currency,
          l.interest_rate::float8 AS "interestRate",
@@ -864,6 +870,7 @@ getPrestamoById: |
          l.status,
          l.notes
     FROM loan l
+    JOIN employee e ON e.id = l.employee_id
    WHERE l.id = $1
 
 listarCuotasPrestamo: |
@@ -885,9 +892,11 @@ getCuotaPrestamoById: |
          li.amount::float8 AS amount,
          li.status,
          l.status AS "loanStatus",
-         l.employee_id AS "employeeId"
+         l.employee_id AS "employeeId",
+         e.company_id AS "companyId"
     FROM loan_installment li
     JOIN loan l ON l.id = li.loan_id
+    JOIN employee e ON e.id = l.employee_id
    WHERE li.id = $1
 
 getFrecuenciaActivaEmpleado: |
@@ -1125,6 +1134,7 @@ listarNovedades: |
     JOIN concept c ON c.id = pn.concept_id
    WHERE ($1::bigint IS NULL OR pn.period_id = $1)
      AND ($2::bigint IS NULL OR pn.employee_id = $2)
+     AND ($3::bigint IS NULL OR e.company_id = $3)
    ORDER BY pn.created_at DESC, pn.id DESC
 
 registrarNovedad: |
@@ -1458,6 +1468,7 @@ listarRecibos: |
      AND ($2::bigint IS NULL OR pr.period_id = $2)
      AND ($3::bigint IS NULL OR rec.run_id = $3)
      AND ($4::bigint IS NULL OR rec.employee_id = $4)
+     AND ($5::boolean IS NOT TRUE OR pp.status IN ('APPROVED', 'PAID', 'CLOSED'))
      AND (
        $3::bigint IS NOT NULL
        OR pr.id = (
@@ -1575,7 +1586,9 @@ resumenDashboardEmpleado: |
     (SELECT COUNT(*)::int
        FROM payroll_receipt rec
        JOIN payroll_run pr ON pr.id = rec.run_id
+       JOIN payroll_period pp ON pp.id = pr.period_id
       WHERE rec.employee_id = $1
+        AND pp.status IN ('APPROVED', 'PAID', 'CLOSED')
         AND pr.id = (
           SELECT pr2.id
             FROM payroll_run pr2

@@ -264,11 +264,44 @@ function requireOwnEmployeeId(context) {
   return empId;
 }
 
+// Retorna el companyId restringido del perfil activo (null para ADMIN o perfiles globales)
+function getScopedCompanyId(context) {
+  const role = context?.activeProfile?.role;
+  if (!role || role === 'ADMIN') {
+    return null;
+  }
+  const companyId = Number(context?.activeProfile?.companyId);
+  return Number.isInteger(companyId) && companyId > 0 ? companyId : null;
+}
+
+// Resuelve el companyId efectivo para filtros/creaciones respetando el alcance de empresa
+function resolveScopedCompanyId(context, requestedCompanyId = null) {
+  const scoped = getScopedCompanyId(context);
+  if (scoped === null) {
+    return requestedCompanyId ?? null;
+  }
+  if (requestedCompanyId !== null && requestedCompanyId !== undefined && Number(requestedCompanyId) !== scoped) {
+    throw new ForbiddenError('No tiene permiso para acceder a información de otra empresa');
+  }
+  return scoped;
+}
+
+// Valida que un registro pertenezca a la empresa asignada al perfil activo
+function assertCompanyScope(context, targetCompanyId) {
+  const scoped = getScopedCompanyId(context);
+  if (scoped !== null && Number(targetCompanyId) !== scoped) {
+    throw new ForbiddenError('No tiene permiso para operar sobre registros de otra empresa');
+  }
+}
+
 module.exports = {
   round2,
   todayIsoDate,
   isEmployeeRole,
   requireOwnEmployeeId,
+  getScopedCompanyId,
+  resolveScopedCompanyId,
+  assertCompanyScope,
   requireObject,
   requireText,
   optionalText,

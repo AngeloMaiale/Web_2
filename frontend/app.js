@@ -22,6 +22,9 @@ let organizationItemType = null;
 let currentAssignmentEmployeeId = null;
 let editingLegalRuleId = null;
 let editingLegalParameterId = null;
+let currentUsers = [];
+let currentPermissionsMatrix = null;
+let currentAuditLogs = [];
 
 const MENU_OPTIONS = {
   DASHBOARD: { label: 'Dashboard', hash: '#/dashboard', view: 'dashboard-view', template: 'dashboard-template', icon: 'home' },
@@ -32,6 +35,9 @@ const MENU_OPTIONS = {
   PRESTAMOS: { label: 'Préstamos', hash: '#/prestamos', view: 'loans-view', template: 'loans-template', icon: 'wallet' },
   NOMINA: { label: 'Nómina', hash: '#/nomina', view: 'payroll-view', template: 'payroll-template', icon: 'calculator' },
   RECIBOS: { label: 'Recibos', hash: '#/recibos', view: 'receipts-view', template: 'receipts-template', icon: 'receipt' },
+  USUARIOS: { label: 'Usuarios', hash: '#/usuarios', view: 'users-view', template: 'users-template', icon: 'userShield' },
+  PERMISOS: { label: 'Permisos', hash: '#/permisos', view: 'permissions-view', template: 'permissions-template', icon: 'lock' },
+  AUDITORIA: { label: 'Auditoría', hash: '#/auditoria', view: 'audit-view', template: 'audit-template', icon: 'audit' },
 };
 
 const MENU_ICONS = {
@@ -43,6 +49,9 @@ const MENU_ICONS = {
   wallet: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M16 14h2"/>',
   calculator: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 11h2m4 0h2m-8 4h2m4 0h2m-8 4h2m4 0h2"/>',
   receipt: '<path d="M5 3 7 4.5 9 3l3 1.5L15 3l2 1.5L19 3v18l-2-1.5L15 21l-3-1.5L9 21l-2-1.5L5 21z"/><path d="M8 9h8m-8 4h8m-8 4h5"/>',
+  userShield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="10" r="2.5"/><path d="M8.5 16.5a4 4 0 0 1 7 0"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1"/>',
+  audit: '<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6m-6 4h4"/>',
 };
 
 const CONCEPT_CATEGORIES = {
@@ -76,8 +85,16 @@ function showToast(message, type = 'error') {
   toastTimer = setTimeout(() => toast.classList.remove('visible'), 4500);
 }
 
+function hideBootLoader() {
+  const loader = $('auth-boot-loader');
+  if (loader) loader.hidden = true;
+}
+
 function showLogin(error = '') {
+  hideBootLoader();
   $('app-view').classList.remove('active');
+  $('app-view').hidden = true;
+  $('login-view').hidden = false;
   $('login-view').classList.add('active');
   $('login-error').textContent = error;
   $('password').value = '';
@@ -95,7 +112,7 @@ function renderSidebar() {
 
   for (const option of allowedOptions) {
     const config = MENU_OPTIONS[option.option];
-    if (option.subsystem !== 'nomina' || !config) continue;
+    if (!config) continue;
 
     const link = document.createElement('a');
     link.className = 'nav-link';
@@ -144,9 +161,12 @@ function renderProfiles() {
 }
 
 function showApp(session, options = []) {
+  hideBootLoader();
   currentSession = session;
   allowedOptions = Array.isArray(options) ? options : [];
   $('login-view').classList.remove('active');
+  $('login-view').hidden = true;
+  $('app-view').hidden = false;
   $('app-view').classList.add('active');
   $('user-display').textContent = session.username;
 
@@ -201,6 +221,9 @@ function defaultHash() {
   if (allowedOptions.some((option) => option.option === 'PRESTAMOS')) return '#/prestamos';
   if (allowedOptions.some((option) => option.option === 'NOMINA')) return '#/nomina';
   if (allowedOptions.some((option) => option.option === 'RECIBOS')) return '#/recibos';
+  if (allowedOptions.some((option) => option.option === 'USUARIOS')) return '#/usuarios';
+  if (allowedOptions.some((option) => option.option === 'PERMISOS')) return '#/permisos';
+  if (allowedOptions.some((option) => option.option === 'AUDITORIA')) return '#/auditoria';
   return '';
 }
 
@@ -240,6 +263,8 @@ function routeFromHash() {
     loadDashboardSummary();
   } else {
     if (config.view === 'companies-view') {
+      const isAdmin = activeProfileRole() === 'ADMIN';
+      $('new-company-btn').hidden = !isAdmin;
       $('new-company-btn').addEventListener('click', openCompanyModal);
       $('companies-table-body').addEventListener('click', (event) => {
         const button = event.target.closest('[data-action="edit-company"]');
@@ -335,6 +360,49 @@ function routeFromHash() {
         if (button) openReceiptDetails(button.dataset.receiptId);
       });
       loadReceipts();
+    } else if (config.view === 'users-view') {
+      $('new-user-btn').addEventListener('click', openUserModal);
+      $('users-table-body').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-action]');
+        if (!button) return;
+        const user = currentUsers.find((item) => Number(item.id) === Number(button.dataset.userId));
+        if (!user) return;
+        if (button.dataset.action === 'edit-user') openUserEditModal(user);
+        if (button.dataset.action === 'assign-user-profile') openUserProfileModal(user);
+        if (button.dataset.action === 'change-user-password') openUserPasswordModal(user);
+      });
+      loadUsers();
+    } else if (config.view === 'permissions-view') {
+      $('permissions-methods-tab').addEventListener('click', () => switchPermissionTab('methods'));
+      $('permissions-options-tab').addEventListener('click', () => switchPermissionTab('options'));
+      $('refresh-permissions-btn').addEventListener('click', loadPermissionsMatrix);
+      $('permissions-subsystem-filter').addEventListener('change', renderPermissionsMethodsMatrix);
+      $('permissions-search-filter').addEventListener('input', renderPermissionsMethodsMatrix);
+      $('permissions-methods-body').addEventListener('change', (event) => {
+        const checkbox = event.target.closest('input[data-action="toggle-method-permission"]');
+        if (checkbox) toggleMethodPermission(checkbox);
+      });
+      $('permissions-options-body').addEventListener('change', (event) => {
+        const checkbox = event.target.closest('input[data-action="toggle-option-permission"]');
+        if (checkbox) toggleOptionPermission(checkbox);
+      });
+      loadPermissionsMatrix();
+    } else if (config.view === 'audit-view') {
+      $('audit-filter-btn').addEventListener('click', loadAuditLogs);
+      $('audit-reset-btn').addEventListener('click', resetAuditFilters);
+      $('audit-filter-table').addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') loadAuditLogs();
+      });
+      $('audit-filter-actor').addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') loadAuditLogs();
+      });
+      $('audit-table-body').addEventListener('click', (event) => {
+        const button = event.target.closest('[data-action="audit-details"]');
+        if (!button) return;
+        const log = currentAuditLogs.find((item) => Number(item.id) === Number(button.dataset.auditId));
+        if (log) openAuditDetailModal(log);
+      });
+      loadAuditLogs();
     }
   }
 }
@@ -453,13 +521,17 @@ async function loadCompanies() {
         tr.append(td);
       }
       const actions = document.createElement('td');
-      const editButton = document.createElement('button');
-      editButton.type = 'button';
-      editButton.className = 'btn-secondary';
-      editButton.dataset.action = 'edit-company';
-      editButton.dataset.companyId = company.id;
-      editButton.textContent = 'Editar';
-      actions.append(editButton);
+      if (activeProfileRole() === 'ADMIN') {
+        const editButton = document.createElement('button');
+        editButton.type = 'button';
+        editButton.className = 'btn-secondary';
+        editButton.dataset.action = 'edit-company';
+        editButton.dataset.companyId = company.id;
+        editButton.textContent = 'Editar';
+        actions.append(editButton);
+      } else {
+        actions.textContent = '—';
+      }
       tr.append(actions);
       tbody.append(tr);
     }
@@ -535,6 +607,7 @@ async function openOrganizationItemModal(type) {
     if (!companies.length) {
       $('organization-item-error').textContent = 'Registra una empresa antes de crear este elemento.';
     } else {
+      if (companies.length === 1) companySelect.value = String(companies[0].id);
       saveButton.disabled = false;
     }
   } catch (error) {
@@ -614,9 +687,11 @@ function renderEmployees(employees) {
       row.append(cell);
     }
     const actionCell = document.createElement('td');
+    const actionGroup = document.createElement('div');
+    actionGroup.className = 'action-group';
     for (const [action, label] of [
       ['edit-employee', 'Editar'],
-      ['change-employee-status', 'Cambiar estado'],
+      ['change-employee-status', 'Estado'],
       ['assign-terms', 'Términos'],
     ]) {
       const actionButton = document.createElement('button');
@@ -625,8 +700,9 @@ function renderEmployees(employees) {
       actionButton.dataset.action = action;
       actionButton.dataset.employeeId = employee.id;
       actionButton.textContent = label;
-      actionCell.append(actionButton);
+      actionGroup.append(actionButton);
     }
+    actionCell.append(actionGroup);
     row.append(actionCell);
     tbody.append(row);
   }
@@ -1546,7 +1622,21 @@ function openTermsModal(employee) {
   $('terms-islr-percentage').value = '';
   $('terms-islr-effective-to').value = '';
   $('terms-islr-declared-on').value = '';
+
+  if (employee.salaryType) $('terms-salary-type').value = employee.salaryType;
+  if (employee.salaryAmount !== null && employee.salaryAmount !== undefined) {
+    $('terms-salary-amount').value = employee.salaryAmount;
+  }
+  if (employee.currency) $('terms-currency').value = employee.currency;
+  if (employee.payFrequency) $('terms-frequency').value = employee.payFrequency;
+  if (employee.shift) $('terms-shift').value = employee.shift;
   updateTermsHours();
+  if (employee.weeklyHours !== null && employee.weeklyHours !== undefined) {
+    $('terms-weekly-hours').value = employee.weeklyHours;
+  }
+  if (employee.dailyHours !== null && employee.dailyHours !== undefined) {
+    $('terms-daily-hours').value = employee.dailyHours;
+  }
   $('terms-employee-id').value = employee.id;
   $('terms-employee-name').textContent = `${employee.firstName} ${employee.lastName}`;
 
@@ -1561,8 +1651,50 @@ function openTermsModal(employee) {
     ? employee.hireDate
     : localToday;
   $('terms-modal').showModal();
+  loadTermsOrganizationOptions(employee);
   loadEmployeeTerms(employee.id);
   loadEmployeeIslrHistory(employee.id);
+}
+
+async function loadTermsOrganizationOptions(employee) {
+  const deptSelect = $('terms-department');
+  const posSelect = $('terms-position');
+  if (!deptSelect || !posSelect) return;
+
+  deptSelect.disabled = true;
+  posSelect.disabled = true;
+  deptSelect.replaceChildren(new Option('Cargando departamentos…', ''));
+  posSelect.replaceChildren(new Option('Cargando cargos…', ''));
+
+  try {
+    const filter = employee.companyId ? { companyId: Number(employee.companyId) } : {};
+    const [departments, positions] = await Promise.all([
+      toProcess(4, filter),
+      toProcess(6, filter),
+    ]);
+
+    deptSelect.replaceChildren(new Option('Sin asignar', ''));
+    if (Array.isArray(departments)) {
+      for (const dept of departments) {
+        deptSelect.append(new Option(dept.name, String(dept.id)));
+      }
+    }
+    if (employee.departmentId) deptSelect.value = String(employee.departmentId);
+
+    posSelect.replaceChildren(new Option('Sin asignar', ''));
+    if (Array.isArray(positions)) {
+      for (const pos of positions) {
+        posSelect.append(new Option(pos.name, String(pos.id)));
+      }
+    }
+    if (employee.positionId) posSelect.value = String(employee.positionId);
+  } catch {
+    deptSelect.replaceChildren(new Option('Sin asignar', ''));
+    posSelect.replaceChildren(new Option('Sin asignar', ''));
+  } finally {
+    deptSelect.disabled = false;
+    posSelect.disabled = false;
+  }
 }
 
 async function loadEmployeeTerms(employeeId) {
@@ -1701,8 +1833,12 @@ async function submitTermsForm(event) {
   event.preventDefault();
   $('terms-form-error').textContent = '';
 
+  const departmentId = Number($('terms-department')?.value);
+  const positionId = Number($('terms-position')?.value);
   const params = {
     employeeId: Number($('terms-employee-id').value),
+    departmentId: Number.isInteger(departmentId) && departmentId > 0 ? departmentId : null,
+    positionId: Number.isInteger(positionId) && positionId > 0 ? positionId : null,
     salaryType: $('terms-salary-type').value,
     salaryAmount: Number($('terms-salary-amount').value),
     currency: $('terms-currency').value,
@@ -1791,6 +1927,7 @@ async function openEmployeeModal() {
     if (companies.length === 0) {
       $('employee-company-error').textContent = 'Registra una empresa antes de crear empleados.';
     } else {
+      if (companies.length === 1) companySelect.value = String(companies[0].id);
       saveButton.disabled = false;
     }
   } catch (error) {
@@ -1806,14 +1943,29 @@ async function submitEmployeeForm(event) {
   $('employee-form-error').textContent = '';
 
   const rif = $('employee-rif').value.trim().toUpperCase();
+  const bankName = $('employee-bank-name').value.trim();
+  const accountNo = $('employee-account-no').value.trim();
   const dto = {
     companyId: Number($('employee-company').value),
     employeeCode: $('employee-code').value.trim(),
     nationalId: $('employee-national-id').value.trim().toUpperCase(),
     firstName: $('employee-first-name').value.trim(),
     lastName: $('employee-last-name').value.trim(),
-    hireDate: $('employee-hire-date').value,
     rif: rif || null,
+    ivssNo: $('employee-ivss').value.trim() || null,
+    birthDate: $('employee-birth-date').value || null,
+    hireDate: $('employee-hire-date').value,
+    email: $('employee-email').value.trim() || null,
+    phone: $('employee-phone').value.trim() || null,
+    terminationDate: $('employee-termination-date').value || null,
+    bankAccount: bankName && accountNo
+      ? {
+          bankName,
+          accountNo,
+          accountType: $('employee-account-type').value.trim() || 'CORRIENTE',
+          currency: $('employee-currency').value,
+        }
+      : null,
   };
 
   if (!Number.isInteger(dto.companyId) || dto.companyId <= 0) {
@@ -1840,8 +1992,20 @@ async function submitEmployeeForm(event) {
     $('employee-form-error').textContent = 'El RIF debe tener formato J-12345678-9.';
     return;
   }
-  if (!dto.hireDate) {
-    $('employee-form-error').textContent = 'La fecha de ingreso es obligatoria.';
+  if (dto.ivssNo && dto.ivssNo.length < 2) {
+    $('employee-form-error').textContent = 'El N.º IVSS debe tener al menos 2 caracteres.';
+    return;
+  }
+  if (dto.phone && dto.phone.length < 7) {
+    $('employee-form-error').textContent = 'El teléfono debe tener al menos 7 caracteres.';
+    return;
+  }
+  if (!dto.hireDate || (dto.terminationDate && dto.terminationDate < dto.hireDate)) {
+    $('employee-form-error').textContent = 'Revisa las fechas de ingreso y egreso.';
+    return;
+  }
+  if (Boolean(bankName) !== Boolean(accountNo) || (accountNo && !/^\d{20}$/.test(accountNo))) {
+    $('employee-form-error').textContent = 'La cuenta bancaria requiere banco y exactamente 20 dígitos.';
     return;
   }
 
@@ -2106,13 +2270,15 @@ async function loadLoans() {
       appendStatusBadge(appendTableCell(row, ''), loan.status);
 
       const actions = document.createElement('td');
+      const group = document.createElement('div');
+      group.className = 'action-group';
       const installmentsButton = document.createElement('button');
       installmentsButton.type = 'button';
       installmentsButton.className = 'btn-secondary';
       installmentsButton.dataset.action = 'loan-installments';
       installmentsButton.dataset.loanId = loan.id;
       installmentsButton.textContent = 'Ver cuotas';
-      actions.append(installmentsButton);
+      group.append(installmentsButton);
 
       if (!isEmployeeProfile() && loan.status === 'ACTIVE') {
         const cancelButton = document.createElement('button');
@@ -2121,8 +2287,9 @@ async function loadLoans() {
         cancelButton.dataset.action = 'cancel-loan';
         cancelButton.dataset.loanId = loan.id;
         cancelButton.textContent = 'Cancelar';
-        actions.append(cancelButton);
+        group.append(cancelButton);
       }
+      actions.append(group);
       row.append(actions);
       tbody.append(row);
     }
@@ -2322,20 +2489,23 @@ async function loadPayrollPeriods() {
       appendTableCell(row, formatDashboardMoney(period.totalNetVes, 'VES'));
 
       const actions = document.createElement('td');
+      const group = document.createElement('div');
+      group.className = 'action-group';
       if (['OPEN', 'CALCULATED'].includes(period.status)) {
-        actions.append(makeActionButton('Novedades', 'period-novelties', period.id));
-        actions.append(makeActionButton('Calcular', 'calculate-period', period.id));
+        group.append(makeActionButton('Novedades', 'period-novelties', period.id));
+        group.append(makeActionButton('Calcular', 'calculate-period', period.id));
       }
       const nextStatus = { CALCULATED: 'APPROVED', APPROVED: 'PAID', PAID: 'CLOSED' }[period.status];
       if (nextStatus) {
-        actions.append(makeActionButton(
+        group.append(makeActionButton(
           { APPROVED: 'Aprobar', PAID: 'Marcar pagada', CLOSED: 'Cerrar' }[nextStatus],
           'change-period-status',
           period.id,
           nextStatus
         ));
       }
-      if (!actions.childElementCount) actions.textContent = '—';
+      if (group.childElementCount) actions.append(group);
+      else actions.textContent = '—';
       row.append(actions);
       tbody.append(row);
     }
@@ -2374,6 +2544,7 @@ async function openPayrollPeriodModal() {
       $('period-form-error').textContent = 'Registra una empresa antes de crear períodos.';
       return;
     }
+    if (companies.length === 1) $('period-company').value = String(companies[0].id);
     $('save-period-btn').disabled = false;
   } catch (error) {
     $('period-form-error').textContent = error.message;
@@ -2478,14 +2649,18 @@ async function openPayrollNoveltyModal() {
     for (const employee of matchingEmployees) {
       employeeSelect.append(new Option(employeeDisplayName(employee), String(employee.id)));
     }
+    const manualConcepts = concepts.filter((concept) =>
+      concept.active &&
+      concept.kind !== 'EMPLOYER_CONTRIBUTION' &&
+      ['BONUS', 'OPTIONAL_DEDUCTION', 'OTHER'].includes(concept.category));
     conceptSelect.replaceChildren(new Option('Selecciona un concepto', ''));
-    for (const concept of concepts) {
+    for (const concept of manualConcepts) {
       conceptSelect.append(new Option(`${concept.code} — ${concept.name}`, String(concept.id)));
     }
     if (!matchingEmployees.length) {
       $('novelty-form-error').textContent = 'No hay empleados activos de esta empresa.';
-    } else if (!concepts.length) {
-      $('novelty-form-error').textContent = 'No hay conceptos activos disponibles.';
+    } else if (!manualConcepts.length) {
+      $('novelty-form-error').textContent = 'No hay conceptos manuales activos disponibles.';
     } else {
       saveButton.disabled = false;
     }
@@ -2706,6 +2881,581 @@ async function openReceiptDetails(receiptIdValue) {
   }
 }
 
+async function loadUsers() {
+  const tbody = $('users-table-body');
+  tbody.replaceChildren();
+  $('users-feedback').textContent = 'Cargando usuarios…';
+  try {
+    const users = await toProcess(70, {});
+    if (!Array.isArray(users)) throw new Error('El servidor devolvió un listado de usuarios inválido');
+    if (!tbody.isConnected) return;
+    currentUsers = users;
+    if (!users.length) {
+      $('users-feedback').textContent = 'No hay usuarios registrados.';
+      return;
+    }
+    $('users-feedback').textContent = `${users.length} usuario${users.length === 1 ? '' : 's'} registrado${users.length === 1 ? '' : 's'}.`;
+    for (const user of users) {
+      const row = document.createElement('tr');
+      appendTableCell(row, user.username);
+      appendTableCell(row, user.email);
+
+      const profilesCell = document.createElement('td');
+      const profiles = Array.isArray(user.profiles) ? user.profiles : [];
+      if (!profiles.length) {
+        profilesCell.textContent = 'Sin perfiles';
+      } else {
+        const wrap = document.createElement('div');
+        wrap.className = 'profile-tags';
+        for (const profile of profiles) {
+          const badge = document.createElement('span');
+          badge.className = 'badge badge-role';
+          const detail = profile.employeeId ? ` · Emp #${profile.employeeId}` : '';
+          badge.textContent = `${profile.roleName || profile.role} (${profile.displayName || profile.role}${detail})`;
+          wrap.append(badge);
+        }
+        profilesCell.append(wrap);
+      }
+      row.append(profilesCell);
+
+      const statusCell = document.createElement('td');
+      const statusBadge = document.createElement('span');
+      statusBadge.className = `badge ${user.active ? 'badge-success' : 'badge-danger'}`;
+      statusBadge.textContent = user.active ? 'Activo' : 'Inactivo';
+      statusCell.append(statusBadge);
+      row.append(statusCell);
+
+      const createdAt = user.createdAt ? new Date(user.createdAt).toLocaleString() : '—';
+      appendTableCell(row, createdAt);
+
+      const actionsCell = document.createElement('td');
+      const group = document.createElement('div');
+      group.className = 'action-group';
+      for (const [label, action] of [
+        ['Editar', 'edit-user'],
+        ['Asignar perfil', 'assign-user-profile'],
+        ['Contraseña', 'change-user-password'],
+      ]) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-secondary';
+        btn.dataset.action = action;
+        btn.dataset.userId = user.id;
+        btn.textContent = label;
+        group.append(btn);
+      }
+      actionsCell.append(group);
+      row.append(actionsCell);
+      tbody.append(row);
+    }
+  } catch (error) {
+    if ($('users-feedback')) $('users-feedback').textContent = error.message;
+  }
+}
+
+function openUserModal() {
+  $('user-form').reset();
+  $('user-active').value = 'true';
+  $('user-form-error').textContent = '';
+  $('user-modal').showModal();
+  $('user-username').focus();
+}
+
+async function submitUserForm(event) {
+  event.preventDefault();
+  $('user-form-error').textContent = '';
+  const username = $('user-username').value.trim();
+  const password = $('user-password').value;
+  const email = $('user-email').value.trim();
+  const active = $('user-active').value === 'true';
+
+  if (username.length < 3 || username.length > 100) {
+    $('user-form-error').textContent = 'El nombre de usuario debe tener entre 3 y 100 caracteres.';
+    return;
+  }
+  if (password.length < 6 || password.length > 200) {
+    $('user-form-error').textContent = 'La contraseña debe tener entre 6 y 200 caracteres.';
+    return;
+  }
+
+  const dto = { username, password, active };
+  if (email) dto.email = email;
+
+  const button = $('save-user-btn');
+  button.disabled = true;
+  try {
+    await toProcess(71, dto);
+    $('user-modal').close();
+    showToast('Usuario creado correctamente.', 'success');
+    await loadUsers();
+  } catch (error) {
+    $('user-form-error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function openUserEditModal(user) {
+  $('user-edit-form').reset();
+  $('user-edit-error').textContent = '';
+  $('user-edit-id').value = user.id;
+  $('user-edit-username').value = user.username || '';
+  $('user-edit-email').value = user.email || '';
+  $('user-edit-active').value = user.active ? 'true' : 'false';
+  $('user-edit-modal').showModal();
+  $('user-edit-email').focus();
+}
+
+async function submitUserEditForm(event) {
+  event.preventDefault();
+  $('user-edit-error').textContent = '';
+  const id = Number($('user-edit-id').value);
+  const emailRaw = $('user-edit-email').value.trim();
+  const active = $('user-edit-active').value === 'true';
+
+  const dto = {
+    id,
+    email: emailRaw || null,
+    active,
+  };
+
+  const button = $('save-user-edit-btn');
+  button.disabled = true;
+  try {
+    await toProcess(72, dto);
+    $('user-edit-modal').close();
+    showToast('Usuario actualizado correctamente.', 'success');
+    await loadUsers();
+  } catch (error) {
+    $('user-edit-error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function openUserProfileModal(user) {
+  $('user-profile-form').reset();
+  $('user-profile-error').textContent = '';
+  $('user-profile-user-id').value = user.id;
+  $('user-profile-modal-title').textContent = `Asignar perfil a ${user.username}`;
+  const roleSelect = $('user-profile-role');
+  const companySelect = $('user-profile-company');
+  const employeeSelect = $('user-profile-employee');
+  roleSelect.replaceChildren(new Option('Cargando roles…', ''));
+  companySelect.replaceChildren(new Option('Cargando empresas…', ''));
+  employeeSelect.replaceChildren(new Option('Ninguno', ''));
+  roleSelect.disabled = true;
+  companySelect.disabled = true;
+  employeeSelect.disabled = true;
+  $('save-user-profile-btn').disabled = true;
+  $('user-profile-modal').showModal();
+
+  try {
+    const [matrix, companies, employees] = await Promise.all([
+      toProcess(80, {}),
+      toProcess(1, {}),
+      toProcess(10, {}),
+    ]);
+    const roles = Array.isArray(matrix?.roles) ? matrix.roles : [];
+    roleSelect.replaceChildren(new Option('Selecciona un rol', ''));
+    for (const role of roles) {
+      roleSelect.append(new Option(`${role.name} (${role.code})`, role.id));
+    }
+
+    companySelect.replaceChildren();
+    if (Array.isArray(companies) && companies.length) {
+      for (const company of companies) {
+        companySelect.append(new Option(company.legalName || `Empresa #${company.id}`, company.id));
+      }
+    } else {
+      companySelect.append(new Option('Empresa principal (#1)', '1'));
+    }
+
+    employeeSelect.replaceChildren(new Option('Ninguno', ''));
+    if (Array.isArray(employees)) {
+      for (const emp of employees) {
+        employeeSelect.append(new Option(employeeDisplayName(emp), emp.id));
+      }
+    }
+
+    roleSelect.disabled = false;
+    companySelect.disabled = false;
+    employeeSelect.disabled = false;
+    $('save-user-profile-btn').disabled = false;
+    roleSelect.focus();
+  } catch (error) {
+    $('user-profile-error').textContent = error.message;
+  }
+}
+
+async function submitUserProfileForm(event) {
+  event.preventDefault();
+  $('user-profile-error').textContent = '';
+  const userId = Number($('user-profile-user-id').value);
+  const roleId = Number($('user-profile-role').value);
+  const displayName = $('user-profile-display-name').value.trim();
+  const companyIdValue = $('user-profile-company').value;
+  const employeeIdValue = $('user-profile-employee').value;
+
+  if (!Number.isInteger(roleId) || roleId <= 0) {
+    $('user-profile-error').textContent = 'Debes seleccionar un rol.';
+    return;
+  }
+  if (displayName.length < 2 || displayName.length > 120) {
+    $('user-profile-error').textContent = 'El nombre del perfil debe tener entre 2 y 120 caracteres.';
+    return;
+  }
+
+  const dto = { userId, roleId, displayName };
+  if (companyIdValue) dto.companyId = Number(companyIdValue);
+  if (employeeIdValue) dto.employeeId = Number(employeeIdValue);
+
+  const button = $('save-user-profile-btn');
+  button.disabled = true;
+  try {
+    await toProcess(73, dto);
+    $('user-profile-modal').close();
+    showToast('Perfil asignado correctamente.', 'success');
+    await loadUsers();
+  } catch (error) {
+    $('user-profile-error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function openUserPasswordModal(user) {
+  $('user-password-form').reset();
+  $('user-password-error').textContent = '';
+  $('user-password-user-id').value = user.id;
+  $('user-password-modal-title').textContent = `Cambiar contraseña de ${user.username}`;
+  $('user-password-modal').showModal();
+  $('user-new-password').focus();
+}
+
+async function submitUserPasswordForm(event) {
+  event.preventDefault();
+  $('user-password-error').textContent = '';
+  const userId = Number($('user-password-user-id').value);
+  const newPassword = $('user-new-password').value;
+  const confirmPassword = $('user-confirm-password').value;
+
+  if (newPassword.length < 6 || newPassword.length > 200) {
+    $('user-password-error').textContent = 'La nueva contraseña debe tener entre 6 y 200 caracteres.';
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    $('user-password-error').textContent = 'Las contraseñas no coinciden.';
+    return;
+  }
+
+  const button = $('save-user-password-btn');
+  button.disabled = true;
+  try {
+    await toProcess(74, { userId, newPassword });
+    $('user-password-modal').close();
+    showToast('Contraseña actualizada correctamente.', 'success');
+  } catch (error) {
+    $('user-password-error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function switchPermissionTab(tab) {
+  const tabs = {
+    methods: ['permissions-methods-tab', 'permissions-methods-panel'],
+    options: ['permissions-options-tab', 'permissions-options-panel'],
+  };
+  for (const [name, [tabId, panelId]] of Object.entries(tabs)) {
+    const selected = name === tab;
+    $(tabId).setAttribute('aria-selected', String(selected));
+    $(panelId).hidden = !selected;
+  }
+}
+
+async function loadPermissionsMatrix() {
+  if ($('permissions-methods-feedback')) {
+    $('permissions-methods-feedback').textContent = 'Cargando matriz de permisos…';
+  }
+  if ($('permissions-options-feedback')) {
+    $('permissions-options-feedback').textContent = 'Cargando opciones…';
+  }
+  try {
+    const matrix = await toProcess(80, {});
+    if (!matrix || !Array.isArray(matrix.roles)) {
+      throw new Error('El servidor devolvió una matriz de permisos inválida');
+    }
+    if (!$('permissions-methods-body')?.isConnected) return;
+    currentPermissionsMatrix = matrix;
+    renderPermissionsMethodsMatrix();
+    renderPermissionsOptionsMatrix();
+  } catch (error) {
+    if ($('permissions-methods-feedback')) $('permissions-methods-feedback').textContent = error.message;
+    if ($('permissions-options-feedback')) $('permissions-options-feedback').textContent = error.message;
+  }
+}
+
+function renderPermissionsMethodsMatrix() {
+  const matrix = currentPermissionsMatrix;
+  const thead = $('permissions-methods-head');
+  const tbody = $('permissions-methods-body');
+  if (!matrix || !thead || !tbody) return;
+
+  const subsystemFilter = $('permissions-subsystem-filter')?.value || '';
+  const searchFilter = ($('permissions-search-filter')?.value || '').trim().toLowerCase();
+
+  const permSet = new Set(
+    (matrix.methodPermissions || []).map((item) => `${item.roleId}:${item.methodId}`),
+  );
+
+  const headRow = document.createElement('tr');
+  for (const col of ['TX', 'Subsistema', 'Clase', 'Método']) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = col;
+    headRow.append(th);
+  }
+  for (const role of matrix.roles) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.className = 'matrix-cell-center';
+    th.textContent = role.name || role.code;
+    th.title = role.code;
+    headRow.append(th);
+  }
+  thead.replaceChildren(headRow);
+
+  const filteredMethods = (matrix.methods || []).filter((method) => {
+    if (subsystemFilter && method.subsystem !== subsystemFilter) return false;
+    if (!searchFilter) return true;
+    const haystack = `${method.tx} ${method.subsystem} ${method.class} ${method.method}`.toLowerCase();
+    return haystack.includes(searchFilter);
+  });
+
+  tbody.replaceChildren();
+  $('permissions-methods-feedback').textContent =
+    `Mostrando ${filteredMethods.length} de ${(matrix.methods || []).length} transacciones.`;
+
+  for (const method of filteredMethods) {
+    const row = document.createElement('tr');
+    appendTableCell(row, method.tx);
+    appendTableCell(row, method.subsystem);
+    appendTableCell(row, method.class);
+    appendTableCell(row, method.method);
+
+    for (const role of matrix.roles) {
+      const td = document.createElement('td');
+      td.className = 'matrix-cell-center';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'permission-checkbox';
+      checkbox.checked = permSet.has(`${role.id}:${method.id}`);
+      checkbox.dataset.action = 'toggle-method-permission';
+      checkbox.dataset.roleId = role.id;
+      checkbox.dataset.methodId = method.id;
+      checkbox.setAttribute('aria-label', `${role.code} — TX ${method.tx} ${method.class}.${method.method}`);
+      td.append(checkbox);
+      row.append(td);
+    }
+    tbody.append(row);
+  }
+}
+
+function renderPermissionsOptionsMatrix() {
+  const matrix = currentPermissionsMatrix;
+  const thead = $('permissions-options-head');
+  const tbody = $('permissions-options-body');
+  if (!matrix || !thead || !tbody) return;
+
+  const permSet = new Set(
+    (matrix.optionPermissions || []).map((item) => `${item.roleId}:${item.optionId}`),
+  );
+
+  const headRow = document.createElement('tr');
+  for (const col of ['Subsistema', 'Opción de menú']) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = col;
+    headRow.append(th);
+  }
+  for (const role of matrix.roles) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.className = 'matrix-cell-center';
+    th.textContent = role.name || role.code;
+    th.title = role.code;
+    headRow.append(th);
+  }
+  thead.replaceChildren(headRow);
+
+  const options = matrix.options || [];
+  tbody.replaceChildren();
+  $('permissions-options-feedback').textContent = `${options.length} opciones de menú configuradas.`;
+
+  for (const option of options) {
+    const row = document.createElement('tr');
+    appendTableCell(row, option.subsystem);
+    appendTableCell(row, option.option);
+
+    for (const role of matrix.roles) {
+      const td = document.createElement('td');
+      td.className = 'matrix-cell-center';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'permission-checkbox';
+      checkbox.checked = permSet.has(`${role.id}:${option.id}`);
+      checkbox.dataset.action = 'toggle-option-permission';
+      checkbox.dataset.roleId = role.id;
+      checkbox.dataset.optionId = option.id;
+      checkbox.setAttribute('aria-label', `${role.code} — opción ${option.option}`);
+      td.append(checkbox);
+      row.append(td);
+    }
+    tbody.append(row);
+  }
+}
+
+async function toggleMethodPermission(checkbox) {
+  const roleId = Number(checkbox.dataset.roleId);
+  const methodId = Number(checkbox.dataset.methodId);
+  const allowed = checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    await toProcess(81, { roleId, methodId, allowed });
+    if (currentPermissionsMatrix) {
+      const list = currentPermissionsMatrix.methodPermissions || [];
+      const next = list.filter((item) => !(Number(item.roleId) === roleId && Number(item.methodId) === methodId));
+      if (allowed) next.push({ roleId, methodId });
+      currentPermissionsMatrix.methodPermissions = next;
+    }
+    showToast(allowed ? 'Permiso de método concedido.' : 'Permiso de método revocado.', 'success');
+  } catch (error) {
+    checkbox.checked = !allowed;
+    showToast(error.message);
+  } finally {
+    checkbox.disabled = false;
+  }
+}
+
+async function toggleOptionPermission(checkbox) {
+  const roleId = Number(checkbox.dataset.roleId);
+  const optionId = Number(checkbox.dataset.optionId);
+  const allowed = checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    await toProcess(82, { roleId, optionId, allowed });
+    if (currentPermissionsMatrix) {
+      const list = currentPermissionsMatrix.optionPermissions || [];
+      const next = list.filter((item) => !(Number(item.roleId) === roleId && Number(item.optionId) === optionId));
+      if (allowed) next.push({ roleId, optionId });
+      currentPermissionsMatrix.optionPermissions = next;
+    }
+    showToast(allowed ? 'Permiso de opción concedido.' : 'Permiso de opción revocado.', 'success');
+    const activeRoleId = Number(currentSession?.activeProfile?.roleId);
+    if (activeRoleId && activeRoleId === roleId) {
+      try {
+        const sessionRes = await api('/auth/session');
+        if (sessionRes?.data?.allowedOptions) {
+          allowedOptions = sessionRes.data.allowedOptions;
+          renderSidebar();
+          $('sidebar-nav').querySelectorAll('.nav-link').forEach((link) => {
+            link.classList.toggle('active', link.dataset.option === 'PERMISOS');
+          });
+        }
+      } catch {
+        // Ignora fallo de refresco auxiliar del menú
+      }
+    }
+  } catch (error) {
+    checkbox.checked = !allowed;
+    showToast(error.message);
+  } finally {
+    checkbox.disabled = false;
+  }
+}
+
+async function loadAuditLogs() {
+  const tbody = $('audit-table-body');
+  tbody.replaceChildren();
+  $('audit-feedback').textContent = 'Cargando registros de auditoría…';
+
+  const dto = {};
+  const tableName = $('audit-filter-table')?.value.trim();
+  const action = $('audit-filter-action')?.value;
+  const actor = $('audit-filter-actor')?.value.trim();
+  const limit = Number($('audit-filter-limit')?.value || 100);
+  if (tableName) dto.tableName = tableName;
+  if (action) dto.action = action;
+  if (actor) dto.actor = actor;
+  if (Number.isInteger(limit) && limit > 0) dto.limit = limit;
+
+  try {
+    const logs = await toProcess(83, dto);
+    if (!Array.isArray(logs)) throw new Error('El servidor devolvió un listado de auditoría inválido');
+    if (!tbody.isConnected) return;
+    currentAuditLogs = logs;
+    if (!logs.length) {
+      $('audit-feedback').textContent = 'No se encontraron registros de auditoría con los filtros aplicados.';
+      return;
+    }
+    $('audit-feedback').textContent = `${logs.length} registro${logs.length === 1 ? '' : 's'} de auditoría encontrado${logs.length === 1 ? '' : 's'}.`;
+    for (const log of logs) {
+      const row = document.createElement('tr');
+      appendTableCell(row, log.id);
+      appendTableCell(row, log.at ? new Date(log.at).toLocaleString() : '—');
+      appendTableCell(row, log.actor || 'system');
+
+      const actionCell = document.createElement('td');
+      const badge = document.createElement('span');
+      const normalized = String(log.action || '').toUpperCase();
+      const badgeClass = normalized === 'INSERT'
+        ? 'badge-success'
+        : normalized === 'DELETE'
+          ? 'badge-danger'
+          : 'badge-warning';
+      badge.className = `badge ${badgeClass}`;
+      badge.textContent = normalized || '—';
+      actionCell.append(badge);
+      row.append(actionCell);
+
+      appendTableCell(row, log.tableName);
+      appendTableCell(row, log.rowId);
+
+      const detailCell = document.createElement('td');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn-secondary';
+      button.dataset.action = 'audit-details';
+      button.dataset.auditId = log.id;
+      button.textContent = 'Ver JSON';
+      detailCell.append(button);
+      row.append(detailCell);
+
+      tbody.append(row);
+    }
+  } catch (error) {
+    if ($('audit-feedback')) $('audit-feedback').textContent = error.message;
+  }
+}
+
+function resetAuditFilters() {
+  $('audit-filter-table').value = '';
+  $('audit-filter-action').value = '';
+  $('audit-filter-actor').value = '';
+  $('audit-filter-limit').value = '100';
+  loadAuditLogs();
+}
+
+function openAuditDetailModal(log) {
+  $('audit-detail-modal-title').textContent = `Auditoría #${log.id} — ${log.tableName}`;
+  $('audit-detail-summary').textContent =
+    `Acción: ${log.action} · Actor: ${log.actor || 'system'} · Registro ID: ${log.rowId ?? '—'} · Fecha: ${log.at ? new Date(log.at).toLocaleString() : '—'}`;
+  $('audit-detail-old').textContent = log.oldData ? JSON.stringify(log.oldData, null, 2) : 'Sin datos anteriores';
+  $('audit-detail-new').textContent = log.newData ? JSON.stringify(log.newData, null, 2) : 'Sin datos nuevos';
+  $('audit-detail-modal').showModal();
+}
+
 $('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const username = $('username').value.trim();
@@ -2808,6 +3558,16 @@ $('close-novelty-modal-btn').addEventListener('click', () => $('novelty-modal').
 $('cancel-novelty-modal-btn').addEventListener('click', () => $('novelty-modal').close());
 $('close-receipt-modal-btn').addEventListener('click', () => $('receipt-modal').close());
 $('cancel-receipt-modal-btn').addEventListener('click', () => $('receipt-modal').close());
+$('close-user-modal-btn').addEventListener('click', () => $('user-modal').close());
+$('cancel-user-modal-btn').addEventListener('click', () => $('user-modal').close());
+$('close-user-edit-modal-btn').addEventListener('click', () => $('user-edit-modal').close());
+$('cancel-user-edit-modal-btn').addEventListener('click', () => $('user-edit-modal').close());
+$('close-user-profile-modal-btn').addEventListener('click', () => $('user-profile-modal').close());
+$('cancel-user-profile-modal-btn').addEventListener('click', () => $('user-profile-modal').close());
+$('close-user-password-modal-btn').addEventListener('click', () => $('user-password-modal').close());
+$('cancel-user-password-modal-btn').addEventListener('click', () => $('user-password-modal').close());
+$('close-audit-detail-modal-btn').addEventListener('click', () => $('audit-detail-modal').close());
+$('cancel-audit-detail-modal-btn').addEventListener('click', () => $('audit-detail-modal').close());
 $('company-form').addEventListener('submit', submitCompanyForm);
 $('organization-item-form').addEventListener('submit', submitOrganizationItemForm);
 $('employee-form').addEventListener('submit', submitEmployeeForm);
@@ -2827,6 +3587,10 @@ $('novelty-form').addEventListener('submit', submitPayrollNoveltyForm);
 $('terms-form').addEventListener('submit', submitTermsForm);
 $('save-islr-btn').addEventListener('click', submitEmployeeIslr);
 $('terms-shift').addEventListener('change', updateTermsHours);
+$('user-form').addEventListener('submit', submitUserForm);
+$('user-edit-form').addEventListener('submit', submitUserEditForm);
+$('user-profile-form').addEventListener('submit', submitUserProfileForm);
+$('user-password-form').addEventListener('submit', submitUserPasswordForm);
 
 window.addEventListener('hashchange', routeFromHash);
 

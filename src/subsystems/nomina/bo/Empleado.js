@@ -4,6 +4,8 @@ const auditLogger = require('../../../core/AuditLogger');
 const { assertFound, NotFoundError, ValidationError } = require('../../../core/Errors');
 const {
   todayIsoDate,
+  resolveScopedCompanyId,
+  assertCompanyScope,
   requireObject,
   requireText,
   optionalText,
@@ -32,10 +34,10 @@ const CURRENCIES = ['USD', 'VES', 'EUR'];
 // Gestiona empleados, condiciones laborales y retención ISLR AR-I (tx 10-17)
 class Empleado {
   // Lista empleados con filtros opcionales y su término vigente
-  async listar(dto = {}, _context = {}) {
+  async listar(dto = {}, context = {}) {
     const data = requireObject(dto);
 
-    const companyId = optionalPositiveInt(data.companyId, 'companyId');
+    const companyId = resolveScopedCompanyId(context, optionalPositiveInt(data.companyId, 'companyId'));
     const status = optionalEnum(data.status, EMPLOYEE_STATUSES, 'status');
     const departmentId = optionalPositiveInt(data.departmentId, 'departmentId');
     const payFrequency = optionalEnum(data.payFrequency, PAY_FREQUENCIES, 'payFrequency');
@@ -53,11 +55,12 @@ class Empleado {
   }
 
   // Obtiene la ficha completa de un empleado junto a sus términos e ISLR
-  async obtener(dto = {}, _context = {}) {
+  async obtener(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const id = requirePositiveInt(data.id, 'id');
     const emp = assertFound(await db.exe('getEmpleadoById', [id]), `Empleado ${id} no encontrado`);
+    assertCompanyScope(context, emp.companyId);
 
     const [terms, bankRows, islrHistory] = await Promise.all([
       db.exe('listarTerminosEmpleado', [id]),
@@ -77,7 +80,7 @@ class Empleado {
   async crear(dto = {}, context = {}) {
     const data = requireObject(dto);
 
-    const companyId = requirePositiveInt(data.companyId, 'companyId');
+    const companyId = resolveScopedCompanyId(context, requirePositiveInt(data.companyId, 'companyId'));
     assertFound(await db.exe('getEmpresaById', [companyId]), `Empresa ${companyId} no encontrada`);
 
     const employeeCode = requireText(data.employeeCode, 'Código de empleado', { min: 1, max: 40 });
@@ -129,6 +132,7 @@ class Empleado {
 
     const id = requirePositiveInt(data.id, 'id');
     const prev = assertFound(await db.exe('getEmpleadoById', [id]), `Empleado ${id} no encontrado`);
+    assertCompanyScope(context, prev.companyId);
 
     const employeeCode = data.employeeCode !== undefined
       ? requireText(data.employeeCode, 'Código de empleado', { min: 1, max: 40 })
@@ -203,6 +207,7 @@ class Empleado {
 
     const id = requirePositiveInt(data.id, 'id');
     const prev = assertFound(await db.exe('getEmpleadoById', [id]), `Empleado ${id} no encontrado`);
+    assertCompanyScope(context, prev.companyId);
     const status = requireEnum(data.status, EMPLOYEE_STATUSES, 'status');
 
     let terminationDate = data.terminationDate !== undefined
@@ -232,11 +237,12 @@ class Empleado {
   }
 
   // Lista el historial de términos laborales de un empleado
-  async listarTerminos(dto = {}, _context = {}) {
+  async listarTerminos(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const employeeId = requirePositiveInt(data.employeeId ?? data.id, 'employeeId');
-    assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    assertCompanyScope(context, emp.companyId);
 
     return db.exe('listarTerminosEmpleado', [employeeId]);
   }
@@ -247,6 +253,7 @@ class Empleado {
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
     const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    assertCompanyScope(context, emp.companyId);
 
     const departmentId = optionalPositiveInt(data.departmentId, 'departmentId');
     const positionId = optionalPositiveInt(data.positionId, 'positionId');
@@ -300,6 +307,7 @@ class Empleado {
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
     const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    assertCompanyScope(context, emp.companyId);
 
     const percentage = requireNumber(data.percentage, 'Porcentaje ISLR (0 a 1)', { min: 0, max: 1 });
     const effectiveFrom = requireIsoDate(data.effectiveFrom, 'Fecha de vigencia');

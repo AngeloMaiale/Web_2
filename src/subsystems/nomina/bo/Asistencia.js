@@ -3,6 +3,8 @@ const db = require('../../db/DBComponent');
 const auditLogger = require('../../../core/AuditLogger');
 const { assertFound, ValidationError, BusinessRuleError } = require('../../../core/Errors');
 const {
+  resolveScopedCompanyId,
+  assertCompanyScope,
   requireObject,
   optionalText,
   requirePositiveInt,
@@ -21,10 +23,10 @@ const MAX_OVERTIME_ANNUAL = 100;
 // Gestiona jornadas trabajadas, tipos de hora extra y aprobación LOTTT (tx 30-35)
 class Asistencia {
   // Lista registros de horas trabajadas con filtros opcionales
-  async listarHoras(dto = {}, _context = {}) {
+  async listarHoras(dto = {}, context = {}) {
     const data = requireObject(dto);
 
-    const companyId = optionalPositiveInt(data.companyId, 'companyId');
+    const companyId = resolveScopedCompanyId(context, optionalPositiveInt(data.companyId, 'companyId'));
     const employeeId = optionalPositiveInt(data.employeeId, 'employeeId');
     const fromDate = optionalIsoDate(data.fromDate, 'Fecha desde');
     const toDate = optionalIsoDate(data.toDate, 'Fecha hasta');
@@ -39,6 +41,7 @@ class Asistencia {
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
     const emp = await this._requireEmpleadoActivo(employeeId);
+    assertCompanyScope(context, emp.companyId);
     const workDate = requireIsoDate(data.workDate, 'Fecha de trabajo');
     assertDateRange(emp.hireDate, workDate, 'Fecha de ingreso', 'Fecha de trabajo');
 
@@ -94,10 +97,10 @@ class Asistencia {
   }
 
   // Lista solicitudes y aprobaciones de horas extra con filtros opcionales
-  async listarHorasExtra(dto = {}, _context = {}) {
+  async listarHorasExtra(dto = {}, context = {}) {
     const data = requireObject(dto);
 
-    const companyId = optionalPositiveInt(data.companyId, 'companyId');
+    const companyId = resolveScopedCompanyId(context, optionalPositiveInt(data.companyId, 'companyId'));
     const employeeId = optionalPositiveInt(data.employeeId, 'employeeId');
     const fromDate = optionalIsoDate(data.fromDate, 'Fecha desde');
     const toDate = optionalIsoDate(data.toDate, 'Fecha hasta');
@@ -113,6 +116,7 @@ class Asistencia {
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
     const emp = await this._requireEmpleadoActivo(employeeId);
+    assertCompanyScope(context, emp.companyId);
     const workDate = requireIsoDate(data.workDate, 'Fecha de trabajo');
     assertDateRange(emp.hireDate, workDate, 'Fecha de ingreso', 'Fecha de trabajo');
 
@@ -177,6 +181,7 @@ class Asistencia {
     const approve = optionalBoolean(data.approve, 'approve') ?? true;
 
     const prev = assertFound(await db.exe('getHoraExtraById', [id]), `Registro de hora extra ${id} no encontrado`);
+    assertCompanyScope(context, prev.companyId);
     if (prev.payrollRunId) {
       throw new BusinessRuleError('No se puede cambiar la aprobación de una hora extra ya liquidada');
     }

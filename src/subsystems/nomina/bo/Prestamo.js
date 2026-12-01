@@ -7,6 +7,8 @@ const {
   todayIsoDate,
   isEmployeeRole,
   requireOwnEmployeeId,
+  resolveScopedCompanyId,
+  assertCompanyScope,
   requireObject,
   optionalText,
   requirePositiveInt,
@@ -29,12 +31,15 @@ class Prestamo {
   async listar(dto = {}, context = {}) {
     const data = requireObject(dto);
 
-    const companyId = optionalPositiveInt(data.companyId, 'companyId');
+    let companyId = optionalPositiveInt(data.companyId, 'companyId');
     let employeeId = optionalPositiveInt(data.employeeId, 'employeeId');
     const status = optionalEnum(data.status, LOAN_STATUSES, 'status');
 
     if (isEmployeeRole(context)) {
       employeeId = requireOwnEmployeeId(context);
+      companyId = null;
+    } else {
+      companyId = resolveScopedCompanyId(context, companyId);
     }
 
     return db.exe('listarPrestamos', [companyId, employeeId, status]);
@@ -52,6 +57,8 @@ class Prestamo {
       if (loan.employeeId !== ownId) {
         throw new ForbiddenError('No tiene permiso para consultar cuotas de otro empleado');
       }
+    } else {
+      assertCompanyScope(context, loan.companyId);
     }
 
     const installments = await db.exe('listarCuotasPrestamo', [loanId]);
@@ -64,6 +71,7 @@ class Prestamo {
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
     const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    assertCompanyScope(context, emp.companyId);
     if (emp.status === 'TERMINATED') {
       throw new BusinessRuleError('No se puede otorgar un préstamo a un empleado egresado');
     }
@@ -125,6 +133,7 @@ class Prestamo {
 
     const id = requirePositiveInt(data.id ?? data.loanId, 'id');
     const prev = assertFound(await db.exe('getPrestamoById', [id]), `Préstamo ${id} no encontrado`);
+    assertCompanyScope(context, prev.companyId);
     if (prev.status !== 'ACTIVE') {
       throw new BusinessRuleError(`Solo se pueden cancelar préstamos activos (estado actual: ${prev.status})`);
     }
@@ -154,6 +163,7 @@ class Prestamo {
 
     const id = requirePositiveInt(data.installmentId ?? data.id, 'installmentId');
     const prev = assertFound(await db.exe('getCuotaPrestamoById', [id]), `Cuota ${id} no encontrada`);
+    assertCompanyScope(context, prev.companyId);
     if (prev.loanStatus !== 'ACTIVE') {
       throw new BusinessRuleError(`El préstamo ${prev.loanId} no está activo (estado: ${prev.loanStatus})`);
     }

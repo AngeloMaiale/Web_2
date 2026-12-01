@@ -7,7 +7,17 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <section id="login-view" class="view">
+  <div id="auth-boot-loader" class="auth-boot-loader" role="status" aria-live="polite" hidden>
+    <div class="boot-spinner" aria-hidden="true"></div>
+    <p>Verificando sesión…</p>
+  </div>
+  <script>
+    if (sessionStorage.getItem('nomina.accessToken')) {
+      document.getElementById('auth-boot-loader').hidden = false;
+    }
+  </script>
+
+  <section id="login-view" class="view" hidden>
     <div class="login-shell">
       <aside class="login-brand" aria-label="Presentación del sistema">
         <div class="brand-mark">
@@ -73,7 +83,7 @@
     </div>
   </section>
 
-  <section id="app-view" class="view">
+  <section id="app-view" class="view" hidden>
     <div class="app-shell">
       <aside class="app-sidebar">
         <a class="sidebar-brand" href="#/dashboard" aria-label="Ir al inicio">
@@ -540,6 +550,180 @@
     </section>
   </template>
 
+  <template id="users-template">
+    <section id="users-view" class="route-view">
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Seguridad</p>
+            <h2>Usuarios del sistema</h2>
+          </div>
+          <button id="new-user-btn" class="btn-primary btn-compact" type="button">Nuevo usuario</button>
+        </div>
+        <p id="users-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Usuario</th>
+                <th scope="col">Correo</th>
+                <th scope="col">Perfiles asignados</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Creado</th>
+                <th scope="col">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="users-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </template>
+
+  <template id="permissions-template">
+    <section id="permissions-view" class="route-view">
+      <nav class="panel panel-header" role="tablist" aria-label="Secciones de permisos">
+        <div class="action-group">
+          <button id="permissions-methods-tab" class="btn-secondary" type="button" role="tab" aria-selected="true" aria-controls="permissions-methods-panel">Métodos (TX)</button>
+          <button id="permissions-options-tab" class="btn-secondary" type="button" role="tab" aria-selected="false" aria-controls="permissions-options-panel">Opciones de menú</button>
+        </div>
+        <button id="refresh-permissions-btn" class="btn-secondary" type="button">Recargar matriz</button>
+      </nav>
+
+      <section id="permissions-methods-panel" class="panel business-panel" role="tabpanel" aria-labelledby="permissions-methods-tab">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Control de acceso (RBAC)</p>
+            <h2>Matriz de permisos por método (TX)</h2>
+          </div>
+        </div>
+        <div class="modal-body employee-form-grid">
+          <div class="input-group">
+            <label for="permissions-subsystem-filter">Subsistema</label>
+            <select id="permissions-subsystem-filter">
+              <option value="">Todos</option>
+              <option value="nomina">nomina</option>
+              <option value="seguridad">seguridad</option>
+            </select>
+          </div>
+          <div class="input-group">
+            <label for="permissions-search-filter">Buscar por TX, clase o método</label>
+            <input id="permissions-search-filter" type="text" placeholder="Ej: 54, Nomina, listar…">
+          </div>
+        </div>
+        <p id="permissions-methods-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead id="permissions-methods-head"></thead>
+            <tbody id="permissions-methods-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="permissions-options-panel" class="panel business-panel" role="tabpanel" aria-labelledby="permissions-options-tab" hidden>
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Control de acceso (RBAC)</p>
+            <h2>Matriz de permisos por opción de menú</h2>
+          </div>
+        </div>
+        <p id="permissions-options-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead id="permissions-options-head"></thead>
+            <tbody id="permissions-options-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </template>
+
+  <template id="audit-template">
+    <section id="audit-view" class="route-view">
+      <section class="panel business-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-kicker">Seguridad y trazabilidad</p>
+            <h2>Registro de auditoría</h2>
+          </div>
+          <div class="action-group">
+            <button id="audit-reset-btn" class="btn-secondary" type="button">Limpiar filtros</button>
+            <button id="audit-filter-btn" class="btn-primary btn-compact" type="button">Consultar</button>
+          </div>
+        </div>
+        <div class="modal-body employee-form-grid">
+          <div class="input-group">
+            <label for="audit-filter-table">Tabla (opcional)</label>
+            <input id="audit-filter-table" type="text" list="audit-tables-list" maxlength="100" placeholder="Ej: employee, payroll_period, app_user">
+            <datalist id="audit-tables-list">
+              <option value="company"></option>
+              <option value="department"></option>
+              <option value="job_position"></option>
+              <option value="employee"></option>
+              <option value="employment_terms"></option>
+              <option value="employee_islr_withholding"></option>
+              <option value="concept"></option>
+              <option value="employee_concept"></option>
+              <option value="legal_deduction_rule"></option>
+              <option value="statutory_parameter"></option>
+              <option value="time_entry"></option>
+              <option value="overtime_entry"></option>
+              <option value="loan"></option>
+              <option value="loan_installment"></option>
+              <option value="payroll_period"></option>
+              <option value="payroll_run"></option>
+              <option value="payroll_novelty"></option>
+              <option value="exchange_rate"></option>
+              <option value="app_user"></option>
+              <option value="user_profile"></option>
+              <option value="permission_method"></option>
+              <option value="permission_option"></option>
+            </datalist>
+          </div>
+          <div class="input-group">
+            <label for="audit-filter-action">Acción</label>
+            <select id="audit-filter-action">
+              <option value="">Todas</option>
+              <option value="INSERT">INSERT</option>
+              <option value="UPDATE">UPDATE</option>
+              <option value="DELETE">DELETE</option>
+            </select>
+          </div>
+          <div class="input-group">
+            <label for="audit-filter-actor">Actor / usuario (opcional)</label>
+            <input id="audit-filter-actor" type="text" maxlength="100" placeholder="Ej: admin">
+          </div>
+          <div class="input-group">
+            <label for="audit-filter-limit">Límite de registros</label>
+            <select id="audit-filter-limit">
+              <option value="50">50</option>
+              <option value="100" selected>100</option>
+              <option value="250">250</option>
+              <option value="500">500</option>
+            </select>
+          </div>
+        </div>
+        <p id="audit-feedback" class="table-feedback" role="status"></p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Fecha / hora</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Acción</th>
+                <th scope="col">Tabla</th>
+                <th scope="col">Registro</th>
+                <th scope="col">Detalle</th>
+              </tr>
+            </thead>
+            <tbody id="audit-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </template>
+
   <dialog id="terms-modal" class="app-modal employee-modal" aria-labelledby="terms-modal-title">
     <form id="terms-form" novalidate>
       <div class="modal-header">
@@ -551,6 +735,18 @@
       </div>
       <input id="terms-employee-id" name="employeeId" type="hidden">
       <div class="modal-body employee-form-grid">
+        <div class="input-group">
+          <label for="terms-department">Departamento (opcional)</label>
+          <select id="terms-department" name="departmentId">
+            <option value="">Sin asignar</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="terms-position">Cargo (opcional)</label>
+          <select id="terms-position" name="positionId">
+            <option value="">Sin asignar</option>
+          </select>
+        </div>
         <div class="input-group">
           <label for="terms-salary-type">Tipo de salario</label>
           <select id="terms-salary-type" name="salaryType" required>
@@ -868,9 +1064,49 @@
           <label for="employee-rif">RIF (opcional)</label>
           <input id="employee-rif" name="rif" type="text" minlength="12" maxlength="12" pattern="[JVEGP]-[0-9]{8}-[0-9]" placeholder="V-12345678-9">
         </div>
-        <div class="input-group form-wide">
+        <div class="input-group">
+          <label for="employee-ivss">N.º IVSS (opcional)</label>
+          <input id="employee-ivss" name="ivssNo" type="text" maxlength="50">
+        </div>
+        <div class="input-group">
+          <label for="employee-birth-date">Fecha de nacimiento (opcional)</label>
+          <input id="employee-birth-date" name="birthDate" type="date">
+        </div>
+        <div class="input-group">
           <label for="employee-hire-date">Fecha de ingreso</label>
           <input id="employee-hire-date" name="hireDate" type="date" required>
+        </div>
+        <div class="input-group">
+          <label for="employee-email">Correo (opcional)</label>
+          <input id="employee-email" name="email" type="email" maxlength="254">
+        </div>
+        <div class="input-group">
+          <label for="employee-phone">Teléfono (opcional)</label>
+          <input id="employee-phone" name="phone" type="tel" maxlength="30">
+        </div>
+        <div class="input-group">
+          <label for="employee-termination-date">Fecha de egreso (opcional)</label>
+          <input id="employee-termination-date" name="terminationDate" type="date">
+        </div>
+        <div class="input-group">
+          <label for="employee-bank-name">Banco (opcional)</label>
+          <input id="employee-bank-name" name="bankName" type="text" maxlength="100">
+        </div>
+        <div class="input-group">
+          <label for="employee-account-no">Cuenta bancaria (opcional)</label>
+          <input id="employee-account-no" name="accountNo" type="text" inputmode="numeric" pattern="[0-9]{20}" maxlength="20" placeholder="20 dígitos">
+        </div>
+        <div class="input-group">
+          <label for="employee-account-type">Tipo de cuenta</label>
+          <input id="employee-account-type" name="accountType" type="text" maxlength="30" value="CORRIENTE">
+        </div>
+        <div class="input-group">
+          <label for="employee-currency">Moneda de la cuenta</label>
+          <select id="employee-currency" name="currency">
+            <option value="VES">VES</option>
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+          </select>
         </div>
         <p id="employee-form-error" class="modal-error form-wide" role="alert"></p>
       </div>
@@ -1189,6 +1425,177 @@
         </div>
       </div>
       <div class="modal-actions"><button id="cancel-receipt-modal-btn" class="btn-secondary" type="button">Cerrar</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="user-modal" class="app-modal employee-modal" aria-labelledby="user-modal-title">
+    <form id="user-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Seguridad</p>
+          <h2 id="user-modal-title">Nuevo usuario</h2>
+        </div>
+        <button id="close-user-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body employee-form-grid">
+        <div class="input-group">
+          <label for="user-username">Nombre de usuario</label>
+          <input id="user-username" type="text" minlength="3" maxlength="100" required autocomplete="off">
+        </div>
+        <div class="input-group">
+          <label for="user-email">Correo electrónico (opcional)</label>
+          <input id="user-email" type="email" maxlength="254" autocomplete="off">
+        </div>
+        <div class="input-group">
+          <label for="user-password">Contraseña</label>
+          <input id="user-password" type="password" minlength="6" maxlength="200" required autocomplete="new-password">
+        </div>
+        <div class="input-group">
+          <label for="user-active">Estado</label>
+          <select id="user-active">
+            <option value="true">Activo</option>
+            <option value="false">Inactivo</option>
+          </select>
+        </div>
+        <p id="user-form-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-user-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-user-btn" class="btn-primary btn-compact" type="submit">Crear usuario</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="user-edit-modal" class="app-modal" aria-labelledby="user-edit-modal-title">
+    <form id="user-edit-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Seguridad</p>
+          <h2 id="user-edit-modal-title">Editar usuario</h2>
+        </div>
+        <button id="close-user-edit-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="user-edit-id" type="hidden">
+      <div class="modal-body">
+        <div class="input-group">
+          <label for="user-edit-username">Usuario</label>
+          <input id="user-edit-username" type="text" readonly>
+        </div>
+        <div class="input-group">
+          <label for="user-edit-email">Correo electrónico (opcional)</label>
+          <input id="user-edit-email" type="email" maxlength="254">
+        </div>
+        <div class="input-group">
+          <label for="user-edit-active">Estado</label>
+          <select id="user-edit-active">
+            <option value="true">Activo</option>
+            <option value="false">Inactivo</option>
+          </select>
+        </div>
+        <p id="user-edit-error" class="modal-error" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-user-edit-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-user-edit-btn" class="btn-primary btn-compact" type="submit">Guardar cambios</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="user-profile-modal" class="app-modal employee-modal" aria-labelledby="user-profile-modal-title">
+    <form id="user-profile-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Perfiles y roles</p>
+          <h2 id="user-profile-modal-title">Asignar perfil</h2>
+        </div>
+        <button id="close-user-profile-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="user-profile-user-id" type="hidden">
+      <div class="modal-body employee-form-grid">
+        <div class="input-group">
+          <label for="user-profile-role">Rol</label>
+          <select id="user-profile-role" required>
+            <option value="">Cargando roles…</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="user-profile-display-name">Nombre del perfil</label>
+          <input id="user-profile-display-name" type="text" minlength="2" maxlength="120" placeholder="Ej: Analista de nómina" required>
+        </div>
+        <div class="input-group">
+          <label for="user-profile-company">Empresa</label>
+          <select id="user-profile-company">
+            <option value="">Cargando empresas…</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="user-profile-employee">Empleado vinculado (opcional)</label>
+          <select id="user-profile-employee">
+            <option value="">Ninguno</option>
+          </select>
+        </div>
+        <p id="user-profile-error" class="modal-error form-wide" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-user-profile-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-user-profile-btn" class="btn-primary btn-compact" type="submit">Asignar perfil</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="user-password-modal" class="app-modal" aria-labelledby="user-password-modal-title">
+    <form id="user-password-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Seguridad</p>
+          <h2 id="user-password-modal-title">Cambiar contraseña</h2>
+        </div>
+        <button id="close-user-password-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <input id="user-password-user-id" type="hidden">
+      <div class="modal-body">
+        <div class="input-group">
+          <label for="user-new-password">Nueva contraseña</label>
+          <input id="user-new-password" type="password" minlength="6" maxlength="200" required autocomplete="new-password">
+        </div>
+        <div class="input-group">
+          <label for="user-confirm-password">Confirmar contraseña</label>
+          <input id="user-confirm-password" type="password" minlength="6" maxlength="200" required autocomplete="new-password">
+        </div>
+        <p id="user-password-error" class="modal-error" role="alert"></p>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-user-password-modal-btn" class="btn-secondary" type="button">Cancelar</button>
+        <button id="save-user-password-btn" class="btn-primary btn-compact" type="submit">Actualizar contraseña</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="audit-detail-modal" class="app-modal employee-modal" aria-labelledby="audit-detail-modal-title">
+    <div>
+      <div class="modal-header">
+        <div>
+          <p class="section-kicker">Trazabilidad</p>
+          <h2 id="audit-detail-modal-title">Detalle de auditoría</h2>
+        </div>
+        <button id="close-audit-detail-modal-btn" class="icon-button" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="audit-detail-summary" class="table-feedback"></p>
+        <div class="audit-json-grid">
+          <div class="audit-json-card">
+            <span class="stat-label">Valor anterior (old_data)</span>
+            <pre id="audit-detail-old" class="audit-json-pre"></pre>
+          </div>
+          <div class="audit-json-card">
+            <span class="stat-label">Valor nuevo (new_data)</span>
+            <pre id="audit-detail-new" class="audit-json-pre"></pre>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="cancel-audit-detail-modal-btn" class="btn-secondary" type="button">Cerrar</button>
+      </div>
     </div>
   </dialog>
 

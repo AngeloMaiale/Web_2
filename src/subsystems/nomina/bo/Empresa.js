@@ -3,6 +3,9 @@ const db = require('../../db/DBComponent');
 const auditLogger = require('../../../core/AuditLogger');
 const { assertFound } = require('../../../core/Errors');
 const {
+  getScopedCompanyId,
+  resolveScopedCompanyId,
+  assertCompanyScope,
   requireObject,
   requireText,
   optionalText,
@@ -13,9 +16,10 @@ const {
 
 // Gestiona empresas, departamentos y cargos de la organización (tx 1-7)
 class Empresa {
-  // Lista todas las empresas registradas
-  async listar(_dto = {}, _context = {}) {
-    return db.exe('listarEmpresas', []);
+  // Lista las empresas registradas (restringido a la empresa del perfil si no es ADMIN)
+  async listar(_dto = {}, context = {}) {
+    const companyId = getScopedCompanyId(context);
+    return db.exe('listarEmpresas', [companyId]);
   }
 
   // Crea una nueva empresa y registra auditoría
@@ -46,6 +50,7 @@ class Empresa {
     const data = requireObject(dto);
 
     const id = requirePositiveInt(data.id, 'id');
+    assertCompanyScope(context, id);
     const prev = assertFound(await db.exe('getEmpresaById', [id]), `Empresa ${id} no encontrada`);
 
     const rawName = data.legalName !== undefined ? data.legalName : data.nombre;
@@ -78,8 +83,8 @@ class Empresa {
   }
 
   // Lista los departamentos filtrando opcionalmente por empresa
-  async listarDepartamentos(dto = {}, _context = {}) {
-    return this._listarPorEmpresa('listarDepartamentos', dto);
+  async listarDepartamentos(dto = {}, context = {}) {
+    return this._listarPorEmpresa('listarDepartamentos', dto, context);
   }
 
   // Crea un departamento asociado a una empresa
@@ -92,8 +97,8 @@ class Empresa {
   }
 
   // Lista los cargos filtrando opcionalmente por empresa
-  async listarCargos(dto = {}, _context = {}) {
-    return this._listarPorEmpresa('listarCargos', dto);
+  async listarCargos(dto = {}, context = {}) {
+    return this._listarPorEmpresa('listarCargos', dto, context);
   }
 
   // Crea un cargo asociado a una empresa
@@ -105,10 +110,10 @@ class Empresa {
     }, dto, context);
   }
 
-  // Consulta catálogos organizacionales filtrados por companyId opcional
-  async _listarPorEmpresa(queryName, dto) {
+  // Consulta catálogos organizacionales filtrados por companyId opcional o alcance del perfil
+  async _listarPorEmpresa(queryName, dto, context) {
     const data = requireObject(dto);
-    const companyId = optionalPositiveInt(data.companyId, 'companyId');
+    const companyId = resolveScopedCompanyId(context, optionalPositiveInt(data.companyId, 'companyId'));
     return db.exe(queryName, [companyId]);
   }
 
@@ -116,7 +121,7 @@ class Empresa {
   async _crearEnEmpresa({ queryName, tableName, label }, dto, context) {
     const data = requireObject(dto);
 
-    const companyId = requirePositiveInt(data.companyId, 'companyId');
+    const companyId = resolveScopedCompanyId(context, requirePositiveInt(data.companyId, 'companyId'));
     const name = requireText(data.name ?? data.nombre, label, { min: 2, max: 120 });
 
     assertFound(await db.exe('getEmpresaById', [companyId]), `Empresa ${companyId} no encontrada`);

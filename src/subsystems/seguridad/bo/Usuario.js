@@ -2,7 +2,7 @@
 const db = require('../../db/DBComponent');
 const { hash } = require('../../auth/PasswordHasher');
 const auditLogger = require('../../../core/AuditLogger');
-const { assertFound, ValidationError } = require('../../../core/Errors');
+const { assertFound, ValidationError, BusinessRuleError, ConflictError } = require('../../../core/Errors');
 const {
   requireObject,
   requireText,
@@ -55,6 +55,10 @@ class Usuario {
     const email = data.email !== undefined ? optionalEmail(data.email, 'Correo') : prev.email;
     const active = data.active !== undefined ? requireBoolean(data.active, 'active') : prev.active;
 
+    if (active === false && Number(context.userId) === userId) {
+      throw new BusinessRuleError('No puedes desactivar tu propio usuario activo');
+    }
+
     const rows = await db.exe('updateUser', [userId, email, active]);
     const updated = rows[0];
 
@@ -80,10 +84,18 @@ class Usuario {
     const companyId = optionalPositiveInt(data.companyId, 'companyId') ?? 1;
 
     assertFound(await db.exe('getUserById', [userId]), `Usuario ${userId} no encontrado`);
-    assertFound(await db.exe('getRoleById', [roleId]), `Rol ${roleId} no encontrado`);
+    const role = assertFound(await db.exe('getRoleById', [roleId]), `Rol ${roleId} no encontrado`);
     assertFound(await db.exe('getEmpresaById', [companyId]), `Empresa ${companyId} no encontrada`);
+    if (role.code === 'EMPLOYEE' && !employeeId) {
+      throw new ValidationError('Para asignar el rol EMPLOYEE debe vincular un empleado (employeeId)');
+    }
     if (employeeId) {
       assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    }
+
+    const existing = await db.exe('findActiveUserProfile', [userId, roleId, companyId]);
+    if (existing.length > 0) {
+      throw new ConflictError(`El usuario ya tiene asignado el rol ${role.code} en esta empresa`);
     }
 
     const rows = await db.exe('assignUserProfile', [userId, roleId, displayName, companyId, employeeId]);

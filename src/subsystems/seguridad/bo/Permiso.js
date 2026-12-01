@@ -2,6 +2,7 @@
 const db = require('../../db/DBComponent');
 const security = require('../Security');
 const auditLogger = require('../../../core/AuditLogger');
+const { BusinessRuleError } = require('../../../core/Errors');
 const {
   requireObject,
   requirePositiveInt,
@@ -12,6 +13,8 @@ const {
 } = require('../../../core/Validator');
 
 const AUDIT_ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
+const PROTECTED_ADMIN_TX = new Set([80, 81, 82]);
+const PROTECTED_ADMIN_OPTIONS = new Set(['PERMISOS']);
 
 // Administra la matriz de permisos de métodos/opciones y consulta la auditoría (tx 80-83)
 class Permiso {
@@ -35,6 +38,18 @@ class Permiso {
     const methodId = requirePositiveInt(data.methodId, 'methodId');
     const allowed = optionalBoolean(data.allowed, 'allowed') ?? true;
 
+    if (!allowed) {
+      const [roleRows, methodRows] = await Promise.all([
+        db.exe('getRoleById', [roleId]),
+        db.exe('getMethodById', [methodId]),
+      ]);
+      if (roleRows[0]?.code === 'ADMIN' && methodRows[0] && PROTECTED_ADMIN_TX.has(Number(methodRows[0].tx))) {
+        throw new BusinessRuleError(
+          `No se puede revocar al rol ADMIN el permiso crítico TX ${methodRows[0].tx} (${methodRows[0].method})`
+        );
+      }
+    }
+
     const res = await security.setPermissionMethod({ roleId, methodId, allowed });
 
     await auditLogger.log({
@@ -54,6 +69,18 @@ class Permiso {
     const roleId = requirePositiveInt(data.roleId, 'roleId');
     const optionId = requirePositiveInt(data.optionId, 'optionId');
     const allowed = optionalBoolean(data.allowed, 'allowed') ?? true;
+
+    if (!allowed) {
+      const [roleRows, optionRows] = await Promise.all([
+        db.exe('getRoleById', [roleId]),
+        db.exe('getOptionById', [optionId]),
+      ]);
+      if (roleRows[0]?.code === 'ADMIN' && optionRows[0] && PROTECTED_ADMIN_OPTIONS.has(optionRows[0].option)) {
+        throw new BusinessRuleError(
+          `No se puede revocar al rol ADMIN la opción crítica ${optionRows[0].option}`
+        );
+      }
+    }
 
     const res = await security.setPermissionOption({ roleId, optionId, allowed });
 

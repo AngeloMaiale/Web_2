@@ -4,6 +4,7 @@ const auditLogger = require('../../../core/AuditLogger');
 const { assertFound, ConflictError, ValidationError, BusinessRuleError } = require('../../../core/Errors');
 const {
   todayIsoDate,
+  assertCompanyScope,
   requireObject,
   requireText,
   optionalText,
@@ -181,11 +182,12 @@ class Concepto {
   }
 
   // Lista los bonos y descuentos opcionales asignados a un empleado
-  async listarPorEmpleado(dto = {}, _context = {}) {
+  async listarPorEmpleado(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
-    assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    assertCompanyScope(context, emp.companyId);
     const onlyActive = optionalBoolean(data.onlyActive, 'onlyActive');
 
     return db.exe('listarConceptosPorEmpleado', [employeeId, onlyActive]);
@@ -197,7 +199,8 @@ class Concepto {
 
     const employeeId = requirePositiveInt(data.employeeId, 'employeeId');
     const conceptId = requirePositiveInt(data.conceptId, 'conceptId');
-    assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    const emp = assertFound(await db.exe('getEmpleadoById', [employeeId]), `Empleado ${employeeId} no encontrado`);
+    assertCompanyScope(context, emp.companyId);
 
     const concept = assertFound(await db.exe('getConceptoById', [conceptId]), `Concepto ${conceptId} no encontrado`);
     if (!concept.active) {
@@ -261,6 +264,7 @@ class Concepto {
 
     const id = requirePositiveInt(data.id, 'id');
     const prev = assertFound(await db.exe('getAsignacionConceptoById', [id]), `Asignación ${id} no encontrada`);
+    assertCompanyScope(context, prev.companyId);
 
     let effectiveTo = optionalIsoDate(data.effectiveTo, 'Fecha de cierre');
     if (!effectiveTo) {

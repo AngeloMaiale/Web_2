@@ -10,6 +10,9 @@ const {
   todayIsoDate,
   isEmployeeRole,
   requireOwnEmployeeId,
+  getScopedCompanyId,
+  resolveScopedCompanyId,
+  assertCompanyScope,
   requireObject,
   optionalText,
   requirePositiveInt,
@@ -36,10 +39,10 @@ const ALLOWED_TRANSITIONS = {
 // Gestiona períodos, novedades, cálculo en USD, pago en VES con tasa BCV y recibos (tx 50-60)
 class Nomina {
   // Lista períodos de nómina con totales de la última corrida en USD y VES
-  async listarPeriodos(dto = {}, _context = {}) {
+  async listarPeriodos(dto = {}, context = {}) {
     const data = requireObject(dto);
 
-    const companyId = optionalPositiveInt(data.companyId, 'companyId');
+    const companyId = resolveScopedCompanyId(context, optionalPositiveInt(data.companyId, 'companyId'));
     const frequency = optionalEnum(data.frequency, PAY_FREQUENCIES, 'frequency');
     const status = optionalEnum(data.status, PERIOD_STATUSES, 'status');
 
@@ -54,7 +57,7 @@ class Nomina {
   async crearPeriodo(dto = {}, context = {}) {
     const data = requireObject(dto);
 
-    const companyId = requirePositiveInt(data.companyId, 'companyId');
+    const companyId = resolveScopedCompanyId(context, requirePositiveInt(data.companyId, 'companyId'));
     assertFound(await db.exe('getEmpresaById', [companyId]), `Empresa ${companyId} no encontrada`);
 
     const frequency = requireEnum(data.frequency, PAY_FREQUENCIES, 'frequency');
@@ -92,13 +95,19 @@ class Nomina {
   }
 
   // Lista novedades puntuales filtradas por período o empleado
-  async listarNovedades(dto = {}, _context = {}) {
+  async listarNovedades(dto = {}, context = {}) {
     const data = requireObject(dto);
 
     const periodId = optionalPositiveInt(data.periodId, 'periodId');
     const employeeId = optionalPositiveInt(data.employeeId, 'employeeId');
+    const scopedCompanyId = getScopedCompanyId(context);
 
-    return db.exe('listarNovedades', [periodId, employeeId]);
+    if (periodId && scopedCompanyId !== null) {
+      const period = assertFound(await db.exe('getPeriodoById', [periodId]), `Período ${periodId} no encontrado`);
+      assertCompanyScope(context, period.companyId);
+    }
+
+    return db.exe('listarNovedades', [periodId, employeeId, scopedCompanyId]);
   }
 
   // Registra una novedad puntual sobre un período abierto o calculado
@@ -110,6 +119,7 @@ class Nomina {
     const conceptId = requirePositiveInt(data.conceptId, 'conceptId');
 
     const period = assertFound(await db.exe('getPeriodoById', [periodId]), `Período ${periodId} no encontrado`);
+    assertCompanyScope(context, period.companyId);
     if (!['OPEN', 'CALCULATED'].includes(period.status)) {
       throw new BusinessRuleError(`No se pueden agregar novedades a un período en estado ${period.status}`);
     }
@@ -122,6 +132,11 @@ class Nomina {
     const concept = assertFound(await db.exe('getConceptoById', [conceptId]), `Concepto ${conceptId} no encontrado`);
     if (!concept.active) {
       throw new BusinessRuleError(`El concepto ${concept.code} está inactivo`);
+    }
+    if (concept.kind === 'EMPLOYER_CONTRIBUTION' || !['BONUS', 'OPTIONAL_DEDUCTION', 'OTHER'].includes(concept.category)) {
+      throw new BusinessRuleError(
+        `El concepto ${concept.code} (${concept.category}) es calculado automáticamente y no puede registrarse como novedad manual`
+      );
     }
 
     const amount = requireNumber(data.amount, 'Monto', { min: 0.01, allowZero: false });
@@ -150,6 +165,7 @@ class Nomina {
 
     const periodId = requirePositiveInt(data.periodId, 'periodId');
     const period = assertFound(await db.exe('getPeriodoById', [periodId]), `Período ${periodId} no encontrado`);
+    assertCompanyScope(context, period.companyId);
     if (!['OPEN', 'CALCULATED'].includes(period.status)) {
       throw new BusinessRuleError(
         `El período ${periodId} ya está ${period.status} y no admite nuevas corridas`
@@ -186,7 +202,7 @@ class Nomina {
         txDb.exe('listarHorasPeriodoEmpresa', [period.companyId, period.periodStart, period.periodEnd]),
         txDb.exe('listarHorasExtraPendientesPeriodo', [period.companyId, period.periodStart, period.periodEnd]),
         txDb.exe('listarConceptosEmpleadosVigentesPeriodo', [period.companyId, period.periodStart, period.periodEnd]),
-        txDb.exe('listarNovedades', [periodId, null]),
+        txDb.exe('listarNovedades', [periodId, null, period.companyId]),
         txDb.exe('listarCuotasPendientesHastaFecha', [period.companyId, period.periodEnd]),
         txDb.exe('getSiguienteNumeroCorrida', [periodId]),
       ]);
@@ -330,6 +346,7 @@ class Nomina {
     const periodId = requirePositiveInt(data.periodId ?? data.id, 'periodId');
     const targetStatus = requireEnum(data.status, PERIOD_STATUSES, 'status');
     const period = assertFound(await db.exe('getPeriodoById', [periodId]), `Período ${periodId} no encontrado`);
+    assertCompanyScope(context, period.companyId);
 
     const allowedNext = ALLOWED_TRANSITIONS[period.status] || [];
     if (!allowedNext.includes(targetStatus)) {
@@ -390,16 +407,21 @@ class Nomina {
   async listarRecibos(dto = {}, context = {}) {
     const data = requireObject(dto);
 
-    const companyId = optionalPositiveInt(data.companyId, 'companyId');
+    let companyId = optionalPositiveInt(data.companyId, 'companyId');
     const periodId = optionalPositiveInt(data.periodId, 'periodId');
     const runId = optionalPositiveInt(data.runId, 'runId');
     let employeeId = optionalPositiveInt(data.employeeId, 'employeeId');
+    let onlyApproved = false;
 
     if (isEmployeeRole(context)) {
       employeeId = requireOwnEmployeeId(context);
+      companyId = null;
+      onlyApproved = true;
+    } else {
+      companyId = resolveScopedCompanyId(context, companyId);
     }
 
-    const rows = await db.exe('listarRecibos', [companyId, periodId, runId, employeeId]);
+    const rows = await db.exe('listarRecibos', [companyId, periodId, runId, employeeId, onlyApproved]);
     return rows.map((row) => ({
       ...row,
       totalEarningsVes: convertUsdToVes(row.totalEarnings, row.exchangeRate),
@@ -416,15 +438,24 @@ class Nomina {
     const receiptId = requirePositiveInt(data.receiptId ?? data.id, 'receiptId');
     const receipt = assertFound(await db.exe('getReciboById', [receiptId]), `Recibo ${receiptId} no encontrado`);
 
-    if (isEmployeeRole(context)) {
+    const employeeMode = isEmployeeRole(context);
+    if (employeeMode) {
       const ownId = requireOwnEmployeeId(context);
       if (receipt.employeeId !== ownId) {
         throw new ForbiddenError('No tiene permiso para consultar recibos de otro empleado');
       }
+      if (!['APPROVED', 'PAID', 'CLOSED'].includes(receipt.periodStatus)) {
+        throw new ForbiddenError('Este recibo corresponde a una pre-nómina aún no aprobada');
+      }
+    } else {
+      assertCompanyScope(context, receipt.companyId);
     }
 
     const lines = await db.exe('listarLineasRecibo', [receiptId]);
-    const mappedLines = lines.map((line) => ({
+    const visibleLines = employeeMode
+      ? lines.filter((line) => line.kind !== 'EMPLOYER_CONTRIBUTION')
+      : lines;
+    const mappedLines = visibleLines.map((line) => ({
       ...line,
       amountVes: convertUsdToVes(line.amount, receipt.exchangeRate),
     }));
@@ -447,7 +478,7 @@ class Nomina {
       const ownId = requireOwnEmployeeId(context);
       const [statsRows, lastReceipts] = await Promise.all([
         db.exe('resumenDashboardEmpleado', [ownId]),
-        db.exe('listarRecibos', [null, null, null, ownId]),
+        db.exe('listarRecibos', [null, null, null, ownId, true]),
       ]);
       const stats = statsRows[0];
       const latest = lastReceipts[0] || null;
@@ -461,7 +492,7 @@ class Nomina {
       };
     }
 
-    const companyId = optionalPositiveInt(data.companyId, 'companyId');
+    const companyId = resolveScopedCompanyId(context, optionalPositiveInt(data.companyId, 'companyId'));
     const [adminRows, latestRunRows] = await Promise.all([
       db.exe('resumenDashboardAdmin', [companyId]),
       db.exe('resumenUltimaCorridaAdmin', [companyId]),
